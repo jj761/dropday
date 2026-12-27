@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -16,9 +17,13 @@ import (
 	"dropday/internal/db"
 	"dropday/internal/hints"
 	"dropday/internal/inventory"
+	"dropday/internal/jobs"
+	"dropday/internal/service"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-const usage = "usage: shop serve | migrate | healthcheck"
+const usage = "usage: shop serve | worker | migrate | healthcheck"
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -38,20 +43,28 @@ func main() {
 func run(ctx context.Context, command string) error {
 	switch command {
 	case "healthcheck":
-		return healthcheck(ctx)
-	case "serve", "migrate":
+		return service.Healthcheck(ctx, "http://127.0.0.1:9101/healthz")
+	case "serve", "worker", "migrate":
 	default:
 		return errors.New(usage)
 	}
-	d, err := db.Open(ctx, os.Getenv("DD_PG"), 40)
+	conns := int32(40)
+	if command == "worker" {
+		conns = 15
+	}
+	d, err := db.Open(ctx, os.Getenv("DD_PG"), conns)
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	if command == "migrate" {
+	switch command {
+	case "migrate":
 		return db.Migrate(ctx, d)
+	case "worker":
+		return work(ctx, d)
+	default:
+		return serve(ctx, d)
 	}
-	return serve(ctx, d)
 }
 
 func serve(ctx context.Context, d *db.DB) error {
@@ -68,9 +81,37 @@ func serve(ctx context.Context, d *db.DB) error {
 	srv := api.New(api.Config{
 		DB: d, Hints: hints.NewReader(rdb), AuthKey: []byte(authKey),
 		AdminToken: os.Getenv("DD_ADMIN_TOKEN"), AllowReset: os.Getenv("DD_ALLOW_RESET") == "1",
-		Inventory: inventory.Options{FixedOffset: os.Getenv("DD_UNIT_OFFSET") == "off"},
+		Inventory: inventoryOptions(),
 	})
-	return listen(ctx, map[string]http.Handler{":8080": srv.Public(), ":9101": srv.Admin()})
+	return service.Listen(ctx, map[string]http.Handler{":8080": srv.Public(), ":9101": srv.Admin()})
+}
+
+func inventoryOptions() inventory.Options {
+	return inventory.Options{FixedOffset: os.Getenv("DD_UNIT_OFFSET") == "off"}
+}
+
+// work runs every background job side by side. It is safe to start as many workers as you like.
+func work(ctx context.Context, d *db.DB) error {
+	if err := migrateWhenReady(ctx, d); err != nil {
+		return err
+	}
+	rdb := hints.NewRedis(os.Getenv("DD_REDIS"), hints.WritePatience)
+	defer func() { _ = rdb.Close() }()
+
+	var wg sync.WaitGroup
+	start := func(name string, every time.Duration, job jobs.Job) {
+		wg.Go(func() { jobs.Loop(ctx, name, every, job) })
+	}
+	start("expire_holds", time.Second, jobs.ExpireHolds(d, inventoryOptions()))
+	start("refresh_hints", 250*time.Millisecond, jobs.RefreshHints(d, rdb))
+	start("delete_old_keys", time.Hour, jobs.DeleteOldKeys(d))
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.Handler())
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	err := service.Listen(ctx, map[string]http.Handler{":9101": mux})
+	wg.Wait()
+	return err
 }
 
 // migrateWhenReady keeps trying, because Postgres may still be starting.
@@ -87,46 +128,4 @@ func migrateWhenReady(ctx context.Context, d *db.DB) error {
 		case <-time.After(time.Second):
 		}
 	}
-}
-
-// listen serves every address until ctx ends, then lets running requests finish.
-func listen(ctx context.Context, handlers map[string]http.Handler) error {
-	failed := make(chan error, len(handlers))
-	var servers []*http.Server
-	for addr, h := range handlers {
-		s := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute}
-		servers = append(servers, s)
-		go func() { failed <- s.ListenAndServe() }()
-	}
-	slog.Info("listening")
-	var err error
-	select {
-	case err = <-failed:
-	case <-ctx.Done():
-	}
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	for _, s := range servers {
-		err = errors.Join(err, s.Shutdown(stopCtx))
-	}
-	return err
-}
-
-// healthcheck lets the container test itself; its image has no shell or curl.
-func healthcheck(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:9101/healthz", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d", resp.StatusCode)
-	}
-	return nil
 }
