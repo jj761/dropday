@@ -79,6 +79,24 @@ func For(name string, opts Options) (Strategy, error) {
 	}
 }
 
+// Apply moves a locked order to its next status and changes its unit to match. The caller must carry
+// out the effects that are not about units: the email, the refund and the unresolved mark.
+func Apply(ctx context.Context, tx pgx.Tx, s Strategy, sale sales.Sale, order orders.Order, event orders.Event) (orders.Status, orders.Effects, error) {
+	to, effects, err := orders.Transition(order.Status, event)
+	if err != nil {
+		return order.Status, orders.Effects{}, err
+	}
+	if effects.ReleaseUnit {
+		err = s.Release(ctx, tx, sale, order)
+	} else if effects.SellUnit {
+		err = s.MarkSold(ctx, tx, sale, order)
+	}
+	if err != nil {
+		return order.Status, orders.Effects{}, err
+	}
+	return to, effects, orders.SetStatus(ctx, tx, order.ID, to)
+}
+
 func unitOf(order orders.Order) (int, error) {
 	if order.UnitID == nil {
 		return 0, fmt.Errorf("%w: order %s holds no unit", ErrBrokenInvariant, order.ID)
