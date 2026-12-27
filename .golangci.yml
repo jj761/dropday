@@ -1,0 +1,17 @@
+version: "2"
+
+run:
+  # Lint the integration tests too; they are hidden behind a build tag.
+  build-tags:
+    - integration
+
+linters:
+  # The standard set is errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    - gosec
+    - revive
+
+formatters:
+  enable:
+    - gofmt

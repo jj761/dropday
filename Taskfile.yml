@@ -1,0 +1,87 @@
+version: "3"
+
+vars:
+  COMPOSE: docker compose -f deploy/compose/docker-compose.yml
+  GO_IMAGE: golang:1.27.5-bookworm
+  LINT_IMAGE: golangci/golangci-lint:v2.16.0
+
+env:
+  DD_TEST_PG: '{{.DD_TEST_PG | default "postgres://dd:dd@localhost:5433/postgres"}}'
+  DD_TEST_REDIS: '{{.DD_TEST_REDIS | default "localhost:6380"}}'
+
+tasks:
+  default:
+    desc: List the available tasks
+    cmds: [task --list]
+    silent: true
+
+  fmt:
+    desc: Format all Go code
+    cmds: [go fmt ./...]
+
+  fmt:check:
+    desc: Fail if any Go file is not formatted
+    cmds: [golangci-lint fmt --diff]
+
+  vet:
+    desc: Run go vet
+    cmds: [go vet -tags integration ./...]
+
+  lint:
+    desc: Run golangci-lint
+    cmds: [golangci-lint run]
+
+  lint:docker:
+    desc: Run golangci-lint from its image (no local install needed)
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}:/src" -w /src {{.LINT_IMAGE}} golangci-lint run
+
+  test:
+    desc: Run the unit tests (no Docker needed)
+    cmds: [go test ./...]
+
+  test:race:
+    desc: Run the unit tests with the race detector, in Docker because it needs cgo
+    cmds:
+      - docker run --rm -v "{{.ROOT_DIR}}:/src" -v dropday-gomod:/go/pkg/mod -v dropday-gobuild:/root/.cache/go-build -w /src {{.GO_IMAGE}} go test -race ./...
+
+  test:integration:
+    desc: Run the integration tests against the running Postgres and Redis (task up)
+    cmds: [go test -tags integration ./...]
+
+  check:
+    desc: Everything that must pass before a commit
+    deps: [fmt:check, vet, lint, test]
+
+  build:
+    desc: Build every binary into bin/
+    cmds: [go build -o bin/ ./cmd/...]
+
+  up:
+    desc: Start the stack and wait until it is healthy
+    cmds: ['{{.COMPOSE}} up -d --wait']
+
+  down:
+    desc: Stop the stack (database contents are kept)
+    cmds: ['{{.COMPOSE}} down']
+
+  smoke:
+    desc: Run a tiny sale end to end and audit it
+    cmds: [go run ./cmd/bench smoke]
+
+  bench:
+    desc: 'Run one experiment, e.g. task bench -- X3'
+    cmds: ['go run ./cmd/bench {{.CLI_ARGS}}']
+
+  demo:
+    desc: Run the naive and unit_rows sales side by side for the dashboard
+    cmds: [go run ./cmd/bench demo]
+
+  report:final:
+    desc: Promote valid runs into results/
+    cmds: [go run ./cmd/report final]
+
+  dashboard:
+    desc: Show the dashboard address
+    cmds: [echo "http://localhost:8099"]
+    silent: true

@@ -1,0 +1,10 @@
+# Build output
+/bin/
+*.exe
+coverage.out
+
+# Raw benchmark runs; only promoted results are committed
+/results/runs/
+
+# Local settings
+.env
