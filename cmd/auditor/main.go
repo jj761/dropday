@@ -1,12 +1,97 @@
-// Command auditor checks the stock and money invariants and serves the live dashboard.
+// Command auditor checks the stock and money invariants and serves the live results.
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"dropday/internal/audit"
+	"dropday/internal/dashboard"
+	"dropday/internal/db"
+	"dropday/internal/service"
 )
 
+const usage = "usage: auditor watch | final --sale ID [--dir RUN] | healthcheck"
+
+var errViolations = errors.New("invariants are broken")
+
 func main() {
-	fmt.Fprintln(os.Stderr, "auditor: not implemented yet")
-	os.Exit(1)
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1], os.Args[2:])
+	stop()
+	switch {
+	case errors.Is(err, errViolations):
+		os.Exit(3) // the audit worked, and it found something
+	case err != nil:
+		slog.Error("auditor stopped", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, command string, args []string) error {
+	if command == "healthcheck" {
+		return service.Healthcheck(ctx, "http://127.0.0.1:8099/healthz")
+	}
+	d, err := db.Open(ctx, os.Getenv("DD_PG"), 5)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	switch command {
+	case "watch":
+		w := audit.NewWatcher(d)
+		go w.Run(ctx, time.Second)
+		return service.Listen(ctx, map[string]http.Handler{":8099": dashboard.Handler(w, os.Getenv("DD_RUNS_DIR"))})
+	case "final":
+		return final(ctx, d, args)
+	default:
+		return errors.New(usage)
+	}
+}
+
+func final(ctx context.Context, d *db.DB, args []string) error {
+	flags := flag.NewFlagSet("final", flag.ContinueOnError)
+	sale := flags.String("sale", "", "sale to audit")
+	dir := flags.String("dir", "", "run folder to write audit_final.json to")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	report, err := audit.Final(ctx, d, *sale)
+	if err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	if *dir != "" {
+		if !dashboard.ValidDir(*dir) {
+			return errors.New("--dir must be a plain folder name")
+		}
+		file := filepath.Join(os.Getenv("DD_RUNS_DIR"), *dir, "audit_final.json")
+		// #nosec G703 -- ValidDir only lets a plain folder name through
+		if err := os.WriteFile(file, append(out, '\n'), 0o600); err != nil {
+			return err
+		}
+	}
+	if len(report.Violations) > 0 {
+		return errViolations
+	}
+	return nil
 }
