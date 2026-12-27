@@ -29,7 +29,8 @@ tasks:
 
   lint:
     desc: Run golangci-lint
-    cmds: [golangci-lint run]
+    # fmt:check and lint run at the same time as part of check.
+    cmds: [golangci-lint run --allow-parallel-runners]
 
   lint:docker:
     desc: Run golangci-lint from its image (no local install needed)
