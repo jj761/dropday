@@ -1,0 +1,15 @@
+# The same crowd against each strategy, with no faults.
+name: X1-unit_rows
+sale:
+  units: 10000
+  strategy: unit_rows
+  price_cents: 1299900
+  reservation_ttl_seconds: 120
+  payment_window_seconds: 60
+swarm:
+  users: 500000
+  duration_seconds: 60
+  spike: 0.3
+  seed: 1
+expect:
+  oversold: false
