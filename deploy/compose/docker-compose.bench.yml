@@ -1,0 +1,12 @@
+# Limits for experiments, so that runs can be compared with each other. The database is meant to be
+# the bottleneck, not the proxy or the simulator.
+services:
+  postgres: { cpus: 2.0, mem_limit: 2g }
+  shop: { cpus: 0.75, mem_limit: 256m }
+  worker: { cpus: 0.5, mem_limit: 256m }
+  redis: { cpus: 0.5, mem_limit: 256m }
+  haproxy: { cpus: 0.75, mem_limit: 256m }
+  toxiproxy: { cpus: 0.5, mem_limit: 128m }
+  auditor: { cpus: 0.5, mem_limit: 512m }
+  swarm: { cpus: 3.0, mem_limit: 4g }
+  prometheus: { cpus: 0.5, mem_limit: 512m }
