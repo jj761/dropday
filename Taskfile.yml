@@ -19,23 +19,15 @@ tasks:
     desc: Format all Go code
     cmds: [go fmt ./...]
 
-  fmt:check:
-    desc: Fail if any Go file is not formatted
-    cmds: [golangci-lint fmt --diff]
-
   vet:
     desc: Run go vet
     cmds: [go vet -tags integration ./...]
 
   lint:
-    desc: Run golangci-lint
-    # fmt:check and lint run at the same time as part of check.
-    cmds: [golangci-lint run --allow-parallel-runners]
-
-  lint:docker:
-    desc: Run golangci-lint from its image (no local install needed)
+    desc: Run golangci-lint, which also checks the formatting
     cmds:
-      - docker run --rm -v "{{.ROOT_DIR}}:/src" -w /src {{.LINT_IMAGE}} golangci-lint run
+      # From its image, so that the version cannot change when another project updates its own copy.
+      - docker run --rm --cpus 4 -v "{{.ROOT_DIR}}:/src" -v dropday-gomod:/go/pkg/mod -v dropday-gobuild:/root/.cache/go-build -v dropday-lint:/root/.cache/golangci-lint -w /src {{.LINT_IMAGE}} golangci-lint run
 
   test:
     desc: Run the unit tests (no Docker needed)
@@ -52,7 +44,7 @@ tasks:
 
   check:
     desc: Everything that must pass before a commit
-    deps: [fmt:check, vet, lint, test]
+    deps: [vet, lint, test]
 
   build:
     desc: Build every binary into bin/
@@ -60,7 +52,7 @@ tasks:
 
   up:
     desc: Start the stack and wait until it is healthy
-    cmds: ['{{.COMPOSE}} up -d --wait']
+    cmds: ['{{.COMPOSE}} up -d --build --wait']
 
   down:
     desc: Stop the stack (database contents are kept)
@@ -68,11 +60,15 @@ tasks:
 
   smoke:
     desc: Run a tiny sale end to end and audit it
-    cmds: [go run ./cmd/bench smoke]
+    cmds: [go run ./cmd/bench X1-unit_rows --scale-users 0.01]
 
   bench:
     desc: 'Run one experiment, e.g. task bench -- X3'
     cmds: ['go run ./cmd/bench {{.CLI_ARGS}}']
+
+  compare:
+    desc: 'Compare finished runs, e.g. task compare -- results/runs/A results/runs/B'
+    cmds: ['go run ./cmd/report compare {{.CLI_ARGS}}']
 
   demo:
     desc: Run the naive and unit_rows sales side by side for the dashboard
