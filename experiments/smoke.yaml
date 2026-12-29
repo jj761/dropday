@@ -1,0 +1,15 @@
+# A quick check that everything works together. It is too small to say anything about speed.
+name: smoke
+sale:
+  units: 500
+  strategy: unit_rows
+  price_cents: 1299900
+  reservation_ttl_seconds: 15
+  payment_window_seconds: 10
+swarm:
+  users: 3000
+  duration_seconds: 10
+  spike: 0.5
+  seed: 1
+expect:
+  oversold: false

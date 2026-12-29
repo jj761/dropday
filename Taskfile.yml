@@ -60,7 +60,7 @@ tasks:
 
   smoke:
     desc: Run a tiny sale end to end and audit it
-    cmds: [go run ./cmd/bench X1-unit_rows --scale-users 0.01]
+    cmds: [go run ./cmd/bench smoke]
 
   bench:
     desc: 'Run one experiment, e.g. task bench -- X3'
