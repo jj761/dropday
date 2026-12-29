@@ -28,9 +28,19 @@ type Spec struct {
 		Spike           float64 `yaml:"spike"`
 		Seed            uint64  `yaml:"seed"`
 	} `yaml:"swarm"`
-	Expect struct {
+	// Payfake is how the payment provider behaves from the start. What is left out keeps its default.
+	Payfake map[string]any `yaml:"payfake"`
+	Actions []Action       `yaml:"actions"`
+	Expect  struct {
 		Oversold bool `yaml:"oversold"`
+		Refunds  bool `yaml:"refunds"` // at least one late payment must have been sent back
 	} `yaml:"expect"`
+}
+
+// Action changes something while the sale is running.
+type Action struct {
+	AtSeconds float64        `yaml:"at_seconds"` // after the opening
+	Payfake   map[string]any `yaml:"payfake"`    // changes only the settings that it names
 }
 
 // Find loads an experiment by name. A short name such as X1 stands for every file that starts with "X1-".
@@ -75,6 +85,11 @@ func load(file string) (Spec, error) {
 	}
 	if s.Name == "" || s.Sale.Units <= 0 || s.Swarm.Users <= 0 || s.Swarm.DurationSeconds <= 0 {
 		return s, errors.New("name, sale.units, swarm.users and swarm.duration_seconds are required")
+	}
+	for i, a := range s.Actions {
+		if len(a.Payfake) == 0 || a.AtSeconds < 0 || i > 0 && a.AtSeconds < s.Actions[i-1].AtSeconds {
+			return s, errors.New("actions need something to do and must be in order of time")
+		}
 	}
 	return s, nil
 }

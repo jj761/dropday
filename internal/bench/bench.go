@@ -23,6 +23,8 @@ import (
 const (
 	adminURL    = "http://127.0.0.1:8405"
 	auditorURL  = "http://127.0.0.1:8099"
+	payfakeURL  = "http://127.0.0.1:9190"
+	mailURL     = "http://127.0.0.1:9191"
 	runsDir     = "results/runs"
 	leadSeconds = 20 // from creating the sale to its opening, so the crowd can get ready
 	settleLimit = 15 * time.Minute
@@ -67,7 +69,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 	}
 	info := report.Run{
 		Experiment: spec.Name, Strategy: spec.Sale.Strategy, Units: spec.Sale.Units, ScaleUsers: r.opts.ScaleUsers,
-		ExpectOversold: spec.Expect.Oversold, StartedAt: started,
+		ExpectOversold: spec.Expect.Oversold, ExpectRefunds: spec.Expect.Refunds, StartedAt: started,
 		Commit: git(ctx, "rev-parse", "--short", "HEAD"), Dirty: git(ctx, "status", "--porcelain") != "",
 		Host: fmt.Sprintf("%s/%s, %d CPUs", runtime.GOOS, runtime.GOARCH, runtime.NumCPU()),
 	}
@@ -79,18 +81,24 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 	if err := r.createSale(ctx, sale, spec); err != nil {
 		return none, dir, err
 	}
+	opens := time.Now().Add(leadSeconds * time.Second)
 	if err := r.call(ctx, "POST", auditorURL+"/watch", map[string]string{"sale": sale, "dir": name}, http.StatusNoContent); err != nil {
 		return none, dir, err
 	}
 	users := max(1, int(float64(spec.Swarm.Users)*r.opts.ScaleUsers))
 	step("%s: %d buyers for %d units", spec.Name, users, spec.Sale.Units)
+	actions := make(chan error, 1)
+	go func() { actions <- r.act(ctx, opens, spec.Actions) }()
 	if err := compose(ctx, "run", "--rm", "-T", "swarm", "sale", "--sale", sale, "--users", strconv.Itoa(users),
 		"--duration", strconv.Itoa(spec.Swarm.DurationSeconds)+"s", "--spike", fmt.Sprint(spec.Swarm.Spike),
 		"--seed", strconv.FormatUint(spec.Swarm.Seed, 10), "--out", "/runs/"+name); err != nil {
 		return none, dir, err
 	}
-	step("waiting for every hold to end")
-	if err := r.settle(ctx, sale); err != nil {
+	if err := <-actions; err != nil {
+		return none, dir, err
+	}
+	step("waiting for every hold, payment and refund to end")
+	if err := r.settle(ctx); err != nil {
 		return none, dir, err
 	}
 	if err := r.call(ctx, "DELETE", auditorURL+"/watch/"+sale, nil, http.StatusNoContent); err != nil {
@@ -109,11 +117,21 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 // createSale replaces any earlier sale of the same name and tidies the tables, so that every run
 // starts from the same state.
 func (r *Runner) createSale(ctx context.Context, sale string, spec Spec) error {
+	for _, url := range []string{payfakeURL, mailURL} {
+		if err := r.call(ctx, "POST", url+"/admin/reset", nil, http.StatusOK); err != nil {
+			return err
+		}
+	}
 	if err := r.call(ctx, "DELETE", adminURL+"/admin/sales/"+sale, nil, http.StatusOK, http.StatusNotFound); err != nil {
 		return err
 	}
 	if err := compose(ctx, "exec", "-T", "postgres", "vacuumdb", "-U", "dd", "-d", "shop", "--analyze", "--quiet"); err != nil {
 		return err
+	}
+	if len(spec.Payfake) > 0 {
+		if err := r.call(ctx, "POST", payfakeURL+"/admin/faults", spec.Payfake, http.StatusOK); err != nil {
+			return err
+		}
 	}
 	return r.call(ctx, "POST", adminURL+"/admin/sales", map[string]any{
 		"id": sale, "name": "Northfield Runner '26", "total_units": spec.Sale.Units, "price_cents": spec.Sale.PriceCents,
@@ -122,24 +140,45 @@ func (r *Runner) createSale(ctx context.Context, sale string, spec Spec) error {
 	}, http.StatusCreated)
 }
 
-// settle waits until no order is still open.
-func (r *Runner) settle(ctx context.Context, sale string) error {
+// act carries out the planned actions, each at its time after the opening.
+func (r *Runner) act(ctx context.Context, opens time.Time, actions []Action) error {
+	for _, a := range actions {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Until(opens.Add(time.Duration(a.AtSeconds * float64(time.Second))))):
+		}
+		step("at %g s: payfake %v", a.AtSeconds, a.Payfake)
+		if err := r.call(ctx, "PATCH", payfakeURL+"/admin/faults", a.Payfake, http.StatusOK); err != nil {
+			return fmt.Errorf("action at %g s: %w", a.AtSeconds, err)
+		}
+	}
+	return nil
+}
+
+// settle lifts every fault and waits until nothing is left to do anywhere.
+func (r *Runner) settle(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, settleLimit)
 	defer cancel()
+	if err := r.call(ctx, "POST", payfakeURL+"/admin/faults", map[string]any{}, http.StatusOK); err != nil {
+		return err
+	}
 	for {
-		var stats map[string]struct {
-			Orders map[string]int `json:"orders"`
-		}
-		if err := r.get(ctx, adminURL+"/admin/stats", &stats); err != nil {
+		var (
+			shop     map[string]int
+			provider struct {
+				PendingWebhooks int `json:"pending_webhooks"`
+			}
+		)
+		if err := errors.Join(r.get(ctx, adminURL+"/admin/backlog", &shop), r.get(ctx, payfakeURL+"/admin/stats", &provider)); err != nil {
 			return err
 		}
-		open := stats[sale].Orders["reserved"] + stats[sale].Orders["payment_pending"] + stats[sale].Orders["refund_pending"]
-		if open == 0 {
+		if shop["open_orders"]+shop["open_payments"]+shop["outbox"]+provider.PendingWebhooks == 0 {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%d orders were still open: %w", open, ctx.Err())
+			return fmt.Errorf("the sale did not settle: %v, %d webhooks waiting: %w", shop, provider.PendingWebhooks, ctx.Err())
 		case <-time.After(2 * time.Second):
 		}
 	}

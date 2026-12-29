@@ -6,6 +6,9 @@ x-shop: &shop
   environment:
     DD_PG: postgres://dd:dd@postgres:5432/shop
     DD_REDIS: redis:6379
+    DD_PAYFAKE_URL: http://payfake:8090
+    DD_MAIL_URL: http://mailsink:8091
+    DD_WEBHOOK_KEY: ${DD_WEBHOOK_KEY:-dev-webhook-key}
     DD_AUTH_KEY: ${DD_AUTH_KEY:-dev-auth-key}
     DD_ADMIN_TOKEN: ${DD_ADMIN_TOKEN:-dev-admin}
     DD_ALLOW_RESET: "1"
@@ -21,6 +24,16 @@ x-shop: &shop
     interval: 2s
     timeout: 3s
     retries: 30
+
+x-fakes: &fakes
+  image: dropday-fakes
+  build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { BIN: fakes } }
+  environment:
+    DD_PG: postgres://dd:dd@postgres:5432/payfake
+    DD_WEBHOOK_URL: http://haproxy:8080/webhooks/payments
+    DD_WEBHOOK_KEY: ${DD_WEBHOOK_KEY:-dev-webhook-key}
+  depends_on:
+    postgres: { condition: service_healthy }
 
 # Host ports are bound to 127.0.0.1 because the credentials here are for local use only.
 services:
@@ -104,12 +117,33 @@ services:
     command: ["worker"]
     scale: 2
 
+  payfake:
+    <<: *fakes
+    command: ["payments"]
+    ports: ["127.0.0.1:9190:9190"]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck", "payments"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mailsink:
+    <<: *fakes
+    command: ["mail"]
+    ports: ["127.0.0.1:9191:9191"]
+    healthcheck:
+      test: ["CMD", "/app", "healthcheck", "mail"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   auditor:
     image: dropday-auditor
     build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { BIN: auditor } }
     command: ["watch"]
     environment:
       DD_PG: postgres://auditor:auditor@postgres:5432/shop
+      DD_LEDGER_PG: postgres://auditor:auditor@postgres:5432/payfake
       DD_RUNS_DIR: /runs
     ports: ["127.0.0.1:8099:8099"]
     volumes: ["../../results/runs:/runs"]

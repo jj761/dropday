@@ -63,11 +63,14 @@ func build(t *testing.T, run Run, s swarm.Summary, timeline []audit.Report, fina
 	return r
 }
 
+// goodFinal is a final audit that looked at everything and found nothing wrong.
+var goodFinal = audit.Report{Checked: []string{"I1", "I2", "I3", "I4", "I5", "I6", "I7"}, Orders: map[string]int{"paid": 90}, Coverage: &audit.Coverage{Refunds: 4}}
+
 var goodSummary = swarm.Summary{Users: 1000, Valid: true, Outcomes: map[string]int{"reserve:reserved": 150, "reserve:busy": 50, "cancel:cancelled": 100}}
 
 func TestNumbers(t *testing.T) {
 	r := build(t, Run{Experiment: "X", Strategy: "unit_rows", Units: 100}, goodSummary,
-		[]audit.Report{sample(-1, 100, 0), sample(1, 40, 0), sample(2, 0, 0), sample(3, 0, 0)}, audit.Report{})
+		[]audit.Report{sample(-1, 100, 0), sample(1, 40, 0), sample(2, 0, 0), sample(3, 0, 0)}, goodFinal)
 	if r.SecondsToSellOut != 2 || r.ReservesPerSecond != 45 { // 60 + 30 in the first two seconds
 		t.Errorf("sold out after %g s at %g/s, want 2 s at 45/s", r.SecondsToSellOut, r.ReservesPerSecond)
 	}
@@ -86,6 +89,11 @@ func TestProblemsAreReported(t *testing.T) {
 	late := goodSummary
 	late.Valid = false
 	soldOut, never := sample(2, 0, 0), sample(2, 1, 0)
+	final := func(change func(*audit.Report)) audit.Report {
+		r := goodFinal
+		change(&r)
+		return r
+	}
 	for name, c := range map[string]struct {
 		run      Run
 		summary  swarm.Summary
@@ -93,12 +101,15 @@ func TestProblemsAreReported(t *testing.T) {
 		final    audit.Report
 		want     string
 	}{
-		"late crowd":          {Run{}, late, []audit.Report{soldOut}, audit.Report{}, "started late"},
-		"stock left":          {Run{}, goodSummary, []audit.Report{never}, audit.Report{}, "never took every unit"},
-		"oversold":            {Run{}, goodSummary, []audit.Report{sample(2, 0, 3)}, audit.Report{}, "1 of 1 audits"},
-		"final violation":     {Run{}, goodSummary, []audit.Report{soldOut}, audit.Report{Violations: []audit.Violation{{Count: 2}}}, "final audit found 2"},
-		"naive did not break": {Run{ExpectOversold: true}, goodSummary, []audit.Report{soldOut}, audit.Report{}, "expected overselling"},
-		"no audits":           {Run{}, goodSummary, []audit.Report{}, audit.Report{}, "nothing was measured"},
+		"late crowd":          {Run{}, late, []audit.Report{soldOut}, goodFinal, "started late"},
+		"stock left":          {Run{}, goodSummary, []audit.Report{never}, goodFinal, "never took every unit"},
+		"oversold":            {Run{}, goodSummary, []audit.Report{sample(2, 0, 3)}, goodFinal, "1 of 1 audits"},
+		"final violation":     {Run{}, goodSummary, []audit.Report{soldOut}, final(func(r *audit.Report) { r.Violations = []audit.Violation{{Count: 2}} }), "final audit found 2"},
+		"naive did not break": {Run{ExpectOversold: true}, goodSummary, []audit.Report{soldOut}, goodFinal, "expected overselling"},
+		"money not checked":   {Run{}, goodSummary, []audit.Report{soldOut}, final(func(r *audit.Report) { r.Checked = r.Checked[:3] }), "only looked at [I1 I2 I3]"},
+		"nobody paid":         {Run{}, goodSummary, []audit.Report{soldOut}, final(func(r *audit.Report) { r.Orders = nil }), "nobody paid"},
+		"no refunds":          {Run{ExpectRefunds: true}, goodSummary, []audit.Report{soldOut}, final(func(r *audit.Report) { r.Coverage = nil }), "refunds were not tested"},
+		"no audits":           {Run{}, goodSummary, []audit.Report{}, goodFinal, "nothing was measured"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if name == "no audits" {
@@ -115,7 +126,7 @@ func TestProblemsAreReported(t *testing.T) {
 			}
 		})
 	}
-	if r := build(t, Run{ExpectOversold: true}, goodSummary, []audit.Report{sample(2, 0, 3)}, audit.Report{}); len(r.Problems) != 0 || r.PeakOversold != 3 {
+	if r := build(t, Run{ExpectOversold: true}, goodSummary, []audit.Report{sample(2, 0, 3)}, goodFinal); len(r.Problems) != 0 || r.PeakOversold != 3 {
 		t.Errorf("expected overselling was reported as a problem: %+v", r)
 	}
 }

@@ -11,6 +11,10 @@ scrape_configs:
     static_configs:
       - targets: ["auditor:8099"]
 
+  - job_name: fakes
+    static_configs:
+      - targets: ["payfake:9190", "mailsink:9191"]
+
   # DNS discovery finds every replica, including ones started mid-run.
   - job_name: shop
     dns_sd_configs:

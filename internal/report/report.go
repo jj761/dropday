@@ -24,6 +24,7 @@ type Run struct {
 	Units          int       `json:"units"`
 	ScaleUsers     float64   `json:"scale_users"`
 	ExpectOversold bool      `json:"expect_oversold"`
+	ExpectRefunds  bool      `json:"expect_refunds"`
 	Commit         string    `json:"commit"`
 	Dirty          bool      `json:"dirty"` // the code had changes that were not committed
 	StartedAt      time.Time `json:"started_at"`
@@ -39,6 +40,11 @@ type Result struct {
 	Samples           int            `json:"samples"`
 	Worst             []string       `json:"worst"` // examples from the worst audit
 	FinalViolations   int            `json:"final_violations"`
+	Broken            []string       `json:"broken"`  // the violations of the final audit, with one example each
+	Checked           []string       `json:"checked"` // invariants the final audit looked at
+	Paid              int            `json:"paid"`
+	DoubleCharged     int            `json:"double_charged"`
+	Recovery          audit.Coverage `json:"recovery"`
 	OrdersCreated     int            `json:"orders_created"`
 	SecondsToSellOut  float64        `json:"seconds_to_sell_out"`       // until no unit was free, 0 if never
 	ReservesPerSecond float64        `json:"reserves_per_second"`       // until then
@@ -107,6 +113,11 @@ func (r *Result) compute(s swarm.Summary, timeline []audit.Report, final audit.R
 	}
 	for _, v := range final.Violations {
 		r.FinalViolations += v.Count
+		r.Broken = append(r.Broken, fmt.Sprintf("%s, %s, %d times: %s", v.Invariant, v.Check, v.Count, strings.Join(v.Samples[:min(1, len(v.Samples))], "")))
+	}
+	r.Checked, r.Paid, r.DoubleCharged = final.Checked, final.Orders["paid"], final.DoubleCharged
+	if final.Coverage != nil {
+		r.Recovery = *final.Coverage
 	}
 	if r.SecondsToSellOut > 0 {
 		n := 0
@@ -160,6 +171,15 @@ func (r *Result) judge(s swarm.Summary, reserves int) {
 	if r.FinalViolations > 0 {
 		bad("the final audit found %d violations", r.FinalViolations)
 	}
+	if len(r.Checked) != 7 {
+		bad("the final audit only looked at %v", r.Checked)
+	}
+	if r.Paid == 0 {
+		bad("nobody paid")
+	}
+	if r.ExpectRefunds && r.Recovery.Refunds == 0 {
+		bad("no late payment had to be refunded, so refunds were not tested")
+	}
 }
 
 func (r *Result) markdown() string {
@@ -171,6 +191,14 @@ func (r *Result) markdown() string {
 	for _, p := range r.Problems {
 		fmt.Fprintf(&b, "\n- PROBLEM: %s", p)
 	}
+	for _, v := range r.Broken {
+		fmt.Fprintf(&b, "\n- Final audit: %s", v)
+	}
+	fmt.Fprintf(&b, "\nFinal audit of %s: %d violations, %d orders paid, %d charged twice.\n\n| Recovery path | Times needed |\n|---|---|\n",
+		strings.Join(r.Checked, ", "), r.FinalViolations, r.Paid, r.DoubleCharged)
+	for _, row := range r.recovery() {
+		fmt.Fprintf(&b, "| %s | %d |\n", row.name, row.n)
+	}
 	if len(r.Worst) > 0 {
 		b.WriteString("\nUnits sold more than once, from the worst audit:\n\n")
 		for _, w := range r.Worst {
@@ -180,6 +208,24 @@ func (r *Result) markdown() string {
 	fmt.Fprintf(&b, "\n![units over time](units.png)\n\nCommit %s%s, %s, user scale %g.\n", r.Commit,
 		map[bool]string{true: " with uncommitted changes"}[r.Dirty], r.Host, r.ScaleUsers)
 	return b.String()
+}
+
+type recoveryRow struct {
+	name string
+	n    int
+}
+
+func (r *Result) recovery() []recoveryRow {
+	c := r.Recovery
+	return []recoveryRow{
+		{"Hold ran out", c.ExpiredHolds}, {"Order cancelled by the buyer", c.Cancellations},
+		{"Repeated request answered from its key", c.Replays}, {"Buyer told that they already have an order", c.AlreadyHave},
+		{"Request turned away as busy", c.BusyAnswers}, {"Duplicate webhook ignored", c.DuplicateWebhooks},
+		{"Lost webhook made up for by asking", c.DroppedWebhooks}, {"Payment created, but its answer lost", c.AmbiguousCreates},
+		{"Payment that was never created", c.CreatesNeverMade}, {"Payment cancelled at the deadline", c.DeadlineCancels},
+		{"Unit released while the provider was silent", c.UnresolvedReleases}, {"Late payment refunded", c.Refunds},
+		{"Duplicate mail ignored", c.DuplicateMails}, {"Message sent again", c.OutboxRetries},
+	}
 }
 
 // Table puts results side by side.

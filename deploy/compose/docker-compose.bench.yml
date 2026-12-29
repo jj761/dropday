@@ -4,6 +4,8 @@ services:
   postgres: { cpus: 2.0, mem_limit: 2g }
   shop: { cpus: 0.75, mem_limit: 256m }
   worker: { cpus: 0.5, mem_limit: 256m }
+  payfake: { cpus: 0.5, mem_limit: 256m }
+  mailsink: { cpus: 0.5, mem_limit: 256m }
   redis: { cpus: 0.5, mem_limit: 256m }
   haproxy: { cpus: 0.75, mem_limit: 256m }
   toxiproxy: { cpus: 0.5, mem_limit: 128m }
