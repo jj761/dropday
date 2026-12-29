@@ -71,6 +71,9 @@ func TestNumbers(t *testing.T) {
 	if r.SecondsToSellOut != 2 || r.ReservesPerSecond != 45 { // 60 + 30 in the first two seconds
 		t.Errorf("sold out after %g s at %g/s, want 2 s at 45/s", r.SecondsToSellOut, r.ReservesPerSecond)
 	}
+	if got := r.EarlyReservesRate * 30; got < 106.9 || got > 107.1 {
+		t.Errorf("%g reserves in the first 30 seconds, want 107", got)
+	}
 	if r.BusyShare != 0.25 { // cancels are not reserve requests
 		t.Errorf("busy share = %g, want 0.25", r.BusyShare)
 	}

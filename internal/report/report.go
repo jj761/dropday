@@ -40,8 +40,9 @@ type Result struct {
 	Worst             []string       `json:"worst"` // examples from the worst audit
 	FinalViolations   int            `json:"final_violations"`
 	OrdersCreated     int            `json:"orders_created"`
-	SecondsToSellOut  float64        `json:"seconds_to_sell_out"` // until no unit was free, 0 if never
-	ReservesPerSecond float64        `json:"reserves_per_second"` // until then
+	SecondsToSellOut  float64        `json:"seconds_to_sell_out"`       // until no unit was free, 0 if never
+	ReservesPerSecond float64        `json:"reserves_per_second"`       // until then
+	EarlyReservesRate float64        `json:"early_reserves_per_second"` // in the first earlySeconds
 	ReserveLatency    swarm.Latency  `json:"reserve_latency"`
 	WonLatency        swarm.Latency  `json:"won_latency"`
 	BusyShare         float64        `json:"busy_share"` // of all reserve requests
@@ -51,6 +52,10 @@ type Result struct {
 	Outcomes          map[string]int `json:"outcomes"`
 	Problems          []string       `json:"problems"` // empty means the run is valid and passed
 }
+
+// earlySeconds is a period that is the same for every run, so that a strategy which never sells out can
+// be compared with one that does.
+const earlySeconds = 30
 
 // Build reads a run folder, writes result.json, report.md and units.png into it, and returns the result.
 func Build(dir string) (Result, error) {
@@ -111,6 +116,11 @@ func (r *Result) compute(s swarm.Summary, timeline []audit.Report, final audit.R
 			}
 		}
 		r.ReservesPerSecond = float64(n) / r.SecondsToSellOut
+	}
+	for second, count := range reserved {
+		if second >= 0 && second < earlySeconds {
+			r.EarlyReservesRate += float64(count) / earlySeconds
+		}
 	}
 	total := 0
 	for outcome, n := range s.Outcomes {
@@ -175,11 +185,15 @@ func (r *Result) markdown() string {
 // Table puts results side by side.
 func Table(results []Result) string {
 	var b strings.Builder
-	b.WriteString("| Strategy | Buyers | Units | Most units oversold at once | Audits with violations | Time until no unit was free | Reserves/s until then | Successful reserve p50 / p99 | Busy answers | No answer |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("| Strategy | Buyers | Units | Most units oversold at once | Audits with violations | Reserves/s in the first 30 s | Time until no unit was free | Reserves/s until then | Successful reserve p50 / p99 | Busy answers | No answer |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range results {
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d of %d | %.1f s | %.0f | %.0f / %.0f ms | %.1f %% | %.1f %% |\n",
-			r.Strategy, r.Users, r.Units, r.PeakOversold, r.BadSamples, r.Samples, r.SecondsToSellOut, r.ReservesPerSecond,
+		soldOut, rate := "never", "-"
+		if r.SecondsToSellOut > 0 {
+			soldOut, rate = fmt.Sprintf("%.1f s", r.SecondsToSellOut), fmt.Sprintf("%.0f", r.ReservesPerSecond)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d of %d | %.0f | %s | %s | %.0f / %.0f ms | %.1f %% | %.1f %% |\n",
+			r.Strategy, r.Users, r.Units, r.PeakOversold, r.BadSamples, r.Samples, r.EarlyReservesRate, soldOut, rate,
 			r.WonLatency.P50, r.WonLatency.P99, 100*r.BusyShare, 100*r.UnknownShare)
 	}
 	return b.String()
