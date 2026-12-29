@@ -105,7 +105,8 @@ func NewReader(rdb *redis.Client) *Reader {
 }
 
 // Get returns the hint for a sale. Only one request at a time asks Redis; the others use the
-// previous copy, so a slow Redis cannot hold everybody up.
+// previous copy. If that is too old, they wait for the new one, which takes no longer than the
+// client's patience. Going on without a hint would send all of them to Postgres at once.
 func (r *Reader) Get(ctx context.Context, sale string) Hint {
 	if r.rdb == nil {
 		return Hint{}
@@ -115,16 +116,19 @@ func (r *Reader) Get(ctx context.Context, sale string) Hint {
 	if age < cacheLife {
 		return hint
 	}
-	if e.refreshing.TryLock() {
-		defer e.refreshing.Unlock()
-		hint = r.load(ctx, sale)
-		e.write(hint)
-		return hint
+	if !e.refreshing.TryLock() {
+		if age < staleLife {
+			return hint
+		}
+		e.refreshing.Lock()
 	}
-	if age < staleLife {
-		return hint
+	defer e.refreshing.Unlock()
+	if hint, age = e.read(); age < cacheLife {
+		return hint // somebody else has just loaded it
 	}
-	return Hint{}
+	hint = r.load(ctx, sale)
+	e.write(hint)
+	return hint
 }
 
 // Forget removes a sale's hints. It is used when a test sale is reset.

@@ -129,6 +129,9 @@ func (s *Server) reserve(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if r.Context().Err() != nil {
+		return r.Context().Err() // the buyer gave up while the request was waiting, so do no work for them
+	}
 	ctx, cancel := operation(r)
 	defer cancel()
 

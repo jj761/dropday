@@ -277,3 +277,38 @@ func TestResetDeletesASale(t *testing.T) {
 	s.do("DELETE", s.admin.URL+"/admin/sales/"+sale, "admin", "", "").expect(t, 404, "sale_not_found")
 	s.reserve("u1", sale, "k").expect(t, 404, "sale_not_found")
 }
+
+// When every connection is taken, requests that do not need the database must not wait for one.
+func TestBusyDatabaseDoesNotBlockHintAnswers(t *testing.T) {
+	s := newShop(t, liveRedis(t))
+	sale := s.sale(1, 0)
+	s.reserve("u1", sale, "k").expect(t, 201, "")
+	s.hintAnswer("u2", sale)
+
+	for range s.db.Pool.Config().MaxConns {
+		c, err := s.db.Pool.Acquire(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Release()
+	}
+	time.Sleep(600 * time.Millisecond) // the copy of the sale is now due for a refresh
+	keepHint(t, s.redis, sale)
+
+	var wg sync.WaitGroup
+	start := time.Now()
+	for i := range 20 {
+		wg.Go(func() { s.reserve(fmt.Sprintf("w%d", i), sale, "k").expect(t, 409, "unavailable") })
+	}
+	wg.Wait()
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("answers took %v, so they waited for the database", took)
+	}
+}
+
+func keepHint(t *testing.T, rdb *redis.Client, sale string) {
+	t.Helper()
+	if err := rdb.Set(context.Background(), "dd:{"+sale+"}:avail", 0, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
