@@ -54,6 +54,9 @@ func Open(ctx context.Context, dsn string, maxConns int32) (*DB, error) {
 	// Postgres next gathers statistics it would believe that scanning the table is cheaper, which
 	// gets slower with every order.
 	cfg.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
+	// That setting makes a scan that cannot be avoided look enormous, and Postgres would then spend far
+	// longer compiling the query than running it.
+	cfg.ConnConfig.RuntimeParams["jit"] = "off"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)

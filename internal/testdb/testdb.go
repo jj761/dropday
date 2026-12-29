@@ -49,6 +49,10 @@ func With(t testing.TB, schema fs.FS) *db.DB {
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" TEMPLATE "+template); err != nil {
 		t.Fatalf("clone template: %v", err)
 	}
+	// Waiting for the disk at every commit only protects against a power cut, which no test simulates.
+	if _, err := admin.Exec(ctx, "ALTER DATABASE "+name+" SET synchronous_commit = off"); err != nil {
+		t.Fatal(err)
+	}
 	d, err := db.Open(ctx, withDatabase(base, name), 25)
 	if err != nil {
 		t.Fatal(err)

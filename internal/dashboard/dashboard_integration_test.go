@@ -21,7 +21,9 @@ import (
 func TestWatchStreamsAndWritesTheTimeline(t *testing.T) {
 	d := testdb.New(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	watching := make(chan struct{})
+	// Wait for the watcher to stop, or it could write to the folder while the test deletes it.
+	defer func() { cancel(); <-watching }()
 	if _, err := d.Pool.Exec(ctx, `
 		INSERT INTO sales (id, name, total_units, price_cents, strategy, starts_at) VALUES ('s', 'S', 2, 1, 'unit_rows', now());
 		INSERT INTO units (sale_id, id, status) VALUES ('s', 1, 'available')`); err != nil { // one unit is missing
@@ -32,7 +34,7 @@ func TestWatchStreamsAndWritesTheTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := audit.NewWatcher(d)
-	go w.Run(ctx, 20*time.Millisecond)
+	go func() { defer close(watching); w.Run(ctx, 20*time.Millisecond) }()
 	srv := httptest.NewServer(dashboard.Handler(w, runs))
 	defer srv.Close()
 

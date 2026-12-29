@@ -5,6 +5,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
@@ -32,8 +33,9 @@ func TestMigrateIsSafeToRunTogetherAndAgain(t *testing.T) {
 	if err := d.Pool.QueryRow(context.Background(), `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Fatalf("applied migrations = %d, want 1", n)
+	files, err := fs.Glob(db.ShopSchema, "migrations/*.sql")
+	if err != nil || n != len(files) {
+		t.Fatalf("applied migrations = %d, want each of the %d files once (%v)", n, len(files), err)
 	}
 }
 
