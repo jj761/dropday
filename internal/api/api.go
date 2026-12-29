@@ -25,6 +25,7 @@ import (
 const (
 	maxBody          = 4 << 10
 	operationTimeout = 8 * time.Second
+	resetTimeout     = time.Minute
 	retryAfterMS     = 1000
 )
 

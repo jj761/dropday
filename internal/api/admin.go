@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
@@ -85,7 +86,8 @@ func (s *Server) deleteSale(w http.ResponseWriter, r *http.Request) error {
 	if !s.cfg.AllowReset {
 		return fail(http.StatusForbidden, "reset_not_allowed")
 	}
-	ctx, cancel := operation(r)
+	// Much longer than a buyer's request may take: for every order, Postgres looks for payments and refunds.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resetTimeout)
 	defer cancel()
 	id := r.PathValue("id")
 	err := s.cfg.DB.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {

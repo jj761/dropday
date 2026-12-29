@@ -42,7 +42,7 @@ type Runner struct {
 
 // New returns a Runner.
 func New(opts Options) *Runner {
-	return &Runner{opts: opts, http: &http.Client{Timeout: 15 * time.Second}}
+	return &Runner{opts: opts, http: &http.Client{Timeout: 70 * time.Second}}
 }
 
 // Prepare builds the images and starts the stack with the experiment limits.
