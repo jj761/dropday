@@ -76,10 +76,10 @@ func (c *saleCache) refresh(ctx context.Context, e *cachedSale, id string) {
 
 func (c *saleCache) load(ctx context.Context, e *cachedSale, id string) error {
 	var sale sales.Sale
-	asked := time.Now()
+	var readAt time.Time
 	err := c.db.WithConn(ctx, func(q db.Querier) (err error) {
-		asked = time.Now()
 		sale, err = sales.Get(ctx, q, id)
+		readAt = time.Now() // after the answer: a slow read may delay the opening a little, never bring it forward
 		return err
 	})
 	if err != nil && !errors.Is(err, sales.ErrNotFound) {
@@ -87,7 +87,7 @@ func (c *saleCache) load(ctx context.Context, e *cachedSale, id string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.loaded, e.sale, e.missing, e.loadedAt = true, sale, err != nil, asked
+	e.loaded, e.sale, e.missing, e.loadedAt = true, sale, err != nil, readAt
 	return nil
 }
 

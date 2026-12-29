@@ -82,7 +82,8 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	if info.StartsAt.IsZero() {
 		return Summary{}, fmt.Errorf("sale %q does not exist", cfg.Sale)
 	}
-	opensAt := start.Add(time.Until(info.StartsAt))
+	now := time.Now()
+	opensAt := now.Add(info.StartsAt.Sub(now))
 	if time.Until(opensAt) < spikeBefore {
 		return Summary{}, errors.New("the sale opens too soon to simulate the rush before it")
 	}
