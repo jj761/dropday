@@ -10,6 +10,9 @@ x-shop: &shop
     DD_ADMIN_TOKEN: ${DD_ADMIN_TOKEN:-dev-admin}
     DD_ALLOW_RESET: "1"
     DD_UNIT_OFFSET: ${DD_UNIT_OFFSET:-}
+    # Per process. Postgres does more work with a few busy connections than with many that compete
+    # for its CPUs; the rest of the crowd waits in the shop instead.
+    DD_DB_CONNS: ${DD_DB_CONNS:-8}
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }

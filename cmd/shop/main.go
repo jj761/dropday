@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -48,11 +49,14 @@ func run(ctx context.Context, command string) error {
 	default:
 		return errors.New(usage)
 	}
-	conns := int32(40)
-	if command == "worker" {
-		conns = 15
+	conns := int64(8)
+	if s := os.Getenv("DD_DB_CONNS"); s != "" {
+		var err error
+		if conns, err = strconv.ParseInt(s, 10, 32); err != nil || conns < 1 {
+			return fmt.Errorf("DD_DB_CONNS must be a positive number, not %q", s)
+		}
 	}
-	d, err := db.Open(ctx, os.Getenv("DD_PG"), conns)
+	d, err := db.Open(ctx, os.Getenv("DD_PG"), int32(conns)) // #nosec G115 -- parsed as 32 bits
 	if err != nil {
 		return err
 	}
