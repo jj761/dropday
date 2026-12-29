@@ -67,11 +67,29 @@ func run(ctx context.Context, command string, args []string) error {
 func final(ctx context.Context, d *db.DB, args []string) error {
 	flags := flag.NewFlagSet("final", flag.ContinueOnError)
 	sale := flags.String("sale", "", "sale to audit")
-	dir := flags.String("dir", "", "run folder to write audit_final.json to")
+	dir := flags.String("dir", "", "run folder with history.jsonl, where audit_final.json is written")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	report, err := audit.Final(ctx, d, *sale)
+	ledger, err := db.Open(ctx, os.Getenv("DD_LEDGER_PG"), 2)
+	if err != nil {
+		return err
+	}
+	defer ledger.Close()
+	src := audit.Sources{Shop: d, Ledger: ledger}
+	if *dir != "" {
+		if !dashboard.ValidDir(*dir) {
+			return errors.New("--dir must be a plain folder name")
+		}
+		// #nosec G703 G304 -- ValidDir only lets a plain folder name through
+		f, err := os.Open(filepath.Join(os.Getenv("DD_RUNS_DIR"), *dir, "history.jsonl"))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		src.History = f
+	}
+	report, err := audit.Final(ctx, src, *sale)
 	if err != nil {
 		return err
 	}
@@ -81,9 +99,6 @@ func final(ctx context.Context, d *db.DB, args []string) error {
 	}
 	fmt.Println(string(out))
 	if *dir != "" {
-		if !dashboard.ValidDir(*dir) {
-			return errors.New("--dir must be a plain folder name")
-		}
 		file := filepath.Join(os.Getenv("DD_RUNS_DIR"), *dir, "audit_final.json")
 		// #nosec G703 -- ValidDir only lets a plain folder name through
 		if err := os.WriteFile(file, append(out, '\n'), 0o600); err != nil {

@@ -91,7 +91,7 @@ func TestDamageIsFound(t *testing.T) {
 }
 
 func TestFinalFindsUnfinishedOrders(t *testing.T) {
-	r, err := audit.Final(ctx, load(t, ""), "s")
+	r, err := audit.Final(ctx, audit.Sources{Shop: load(t, "")}, "s")
 	if err != nil {
 		t.Fatal(err)
 	}

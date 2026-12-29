@@ -72,7 +72,7 @@ func TestSeveralSweepersShareTheWork(t *testing.T) {
 			if total != 40 {
 				t.Errorf("sweepers expired %d orders in total, want each of the 40 once", total)
 			}
-			r, err := audit.Final(ctx, d, sale.ID)
+			r, err := audit.Final(ctx, audit.Sources{Shop: d}, sale.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,22 +6,28 @@ import "strconv"
 
 // Operations.
 const (
-	OpReserve = "reserve"
-	OpCancel  = "cancel"
+	OpReserve  = "reserve"
+	OpCancel   = "cancel"
+	OpCheckout = "checkout"
+	OpStatus   = "status" // reading an order; the outcome is the order's status
 )
 
 // Outcomes, as the buyer saw them. Unknown means no answer arrived, so it may or may not have worked.
 const (
-	Reserved     = "reserved"
-	AlreadyHave  = "already_have"
-	SoldOut      = "sold_out"
-	Unavailable  = "unavailable"
-	TooEarly     = "too_early"
-	Busy         = "busy"
-	Cancelled    = "cancelled"
-	InvalidState = "invalid_state"
-	ServerError  = "error"
-	Unknown      = "unknown"
+	Reserved       = "reserved"
+	AlreadyHave    = "already_have"
+	SoldOut        = "sold_out"
+	Unavailable    = "unavailable"
+	TooEarly       = "too_early"
+	Busy           = "busy"
+	Cancelled      = "cancelled"
+	InvalidState   = "invalid_state"
+	Expired        = "expired"
+	PaymentPending = "payment_pending"
+	Paid           = "paid"
+	PaymentFailed  = "payment_failed"
+	ServerError    = "error"
+	Unknown        = "unknown"
 )
 
 // Event is one request. Times are nanoseconds since the simulator started, from a monotonic clock.

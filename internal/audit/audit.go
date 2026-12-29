@@ -35,8 +35,12 @@ type Report struct {
 	Units      map[string]int `json:"units"`
 	Orders     map[string]int `json:"orders"`
 	// Oversold is the number of units promised to more than one live order at once.
-	Oversold   int         `json:"oversold"`
-	Violations []Violation `json:"violations"`
+	Oversold int `json:"oversold"`
+	// DoubleCharged is the number of orders with more than one charge that was not refunded.
+	DoubleCharged int         `json:"double_charged"`
+	Checked       []string    `json:"checked"` // the invariants this audit looked at
+	Violations    []Violation `json:"violations"`
+	Coverage      *Coverage   `json:"coverage,omitempty"` // only in a final audit
 }
 
 // check is a query that returns one line of text per violation, plus the total in every row.
@@ -103,57 +107,72 @@ var settled = []check{
 
 // Live checks the invariants that must hold at every moment.
 func Live(ctx context.Context, d *db.DB, sale string) (Report, error) {
-	return run(ctx, d, sale, continuous)
+	return run(ctx, d, sale, continuous, nil)
 }
 
-// Final checks everything, for a sale that has settled.
-func Final(ctx context.Context, d *db.DB, sale string) (Report, error) {
-	return run(ctx, d, sale, append(append([]check{}, continuous...), settled...))
-}
-
-func run(ctx context.Context, d *db.DB, sale string, checks []check) (Report, error) {
+func run(ctx context.Context, d *db.DB, sale string, checks []check, also func(pgx.Tx) error) (Report, error) {
 	var r Report
 	// All queries must see the same instant. Otherwise a reservation that commits between two of
 	// them would look like a violation.
 	err := d.WithTx(ctx, pgx.RepeatableRead, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SET TRANSACTION READ ONLY`); err != nil {
+		r = Report{Sale: sale, Units: map[string]int{}, Orders: map[string]int{}, Violations: []Violation{}, Checked: []string{"I1", "I2", "I3"}}
+		if err := r.fill(ctx, tx, checks); err != nil {
 			return err
 		}
-		r = Report{Sale: sale, Units: map[string]int{}, Orders: map[string]int{}, Violations: []Violation{}}
-		err := tx.QueryRow(ctx, `SELECT now(), starts_at, total_units FROM sales WHERE id = $1`, sale).
-			Scan(&r.At, &r.StartsAt, &r.TotalUnits)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNoSale
-		}
-		if err != nil {
-			return err
-		}
-		if err := countByStatus(ctx, tx, `SELECT status, count(*) FROM units WHERE sale_id = $1 GROUP BY status`, sale, r.Units); err != nil {
-			return err
-		}
-		if err := countByStatus(ctx, tx, `SELECT status, count(*) FROM orders WHERE sale_id = $1 GROUP BY status`, sale, r.Orders); err != nil {
-			return err
-		}
-		for _, c := range checks {
-			v, err := c.run(ctx, tx, sale)
-			if err != nil {
-				return fmt.Errorf("check %q: %w", c.name, err)
-			}
-			if v.Count == 0 {
-				continue
-			}
-			r.Violations = append(r.Violations, v)
-			if c.name == doubleSold {
-				r.Oversold = v.Count
-			}
+		if also != nil {
+			return also(tx)
 		}
 		return nil
 	})
 	return r, err
 }
 
-func countByStatus(ctx context.Context, tx pgx.Tx, sql, sale string, into map[string]int) error {
-	rows, err := tx.Query(ctx, sql, sale)
+// fill sends all queries together, so that the transaction stays open for as short as possible.
+func (r *Report) fill(ctx context.Context, tx pgx.Tx, checks []check) (err error) {
+	var batch pgx.Batch
+	batch.Queue(`SET TRANSACTION READ ONLY`)
+	batch.Queue(`SELECT now(), starts_at, total_units FROM sales WHERE id = $1`, r.Sale)
+	batch.Queue(`SELECT status, count(*) FROM units WHERE sale_id = $1 GROUP BY status`, r.Sale)
+	batch.Queue(`SELECT status, count(*) FROM orders WHERE sale_id = $1 GROUP BY status`, r.Sale)
+	for _, c := range checks {
+		batch.Queue(c.sql, r.Sale)
+	}
+	results := tx.SendBatch(ctx, &batch)
+	defer func() { err = errors.Join(err, results.Close()) }()
+
+	if _, err := results.Exec(); err != nil {
+		return err
+	}
+	err = results.QueryRow().Scan(&r.At, &r.StartsAt, &r.TotalUnits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNoSale
+	}
+	if err != nil {
+		return err
+	}
+	for _, into := range []map[string]int{r.Units, r.Orders} {
+		if err := countByStatus(results, into); err != nil {
+			return err
+		}
+	}
+	for _, c := range checks {
+		v, err := c.read(results)
+		if err != nil {
+			return fmt.Errorf("check %q: %w", c.name, err)
+		}
+		if v.Count == 0 {
+			continue
+		}
+		r.Violations = append(r.Violations, v)
+		if c.name == doubleSold {
+			r.Oversold = v.Count
+		}
+	}
+	return nil
+}
+
+func countByStatus(results pgx.BatchResults, into map[string]int) error {
+	rows, err := results.Query()
 	if err != nil {
 		return err
 	}
@@ -165,9 +184,9 @@ func countByStatus(ctx context.Context, tx pgx.Tx, sql, sale string, into map[st
 	return err
 }
 
-func (c check) run(ctx context.Context, tx pgx.Tx, sale string) (Violation, error) {
+func (c check) read(results pgx.BatchResults) (Violation, error) {
 	v := Violation{Invariant: c.invariant, Check: c.name}
-	rows, err := tx.Query(ctx, c.sql, sale)
+	rows, err := results.Query()
 	if err != nil {
 		return v, err
 	}
