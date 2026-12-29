@@ -5,8 +5,10 @@ package db_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"dropday/internal/db"
 	"dropday/internal/testdb"
@@ -81,5 +83,57 @@ func TestExhaustedPoolIsBusy(t *testing.T) {
 	err := d.WithTx(context.Background(), pgx.ReadCommitted, func(pgx.Tx) error { return nil })
 	if !errors.Is(err, db.ErrBusy) {
 		t.Fatalf("err = %v, want ErrBusy", err)
+	}
+}
+
+// Under overload it is kinder to say "busy" at once than to let everyone wait and then say it.
+func TestTooManyWaitersAreTurnedAwayAtOnce(t *testing.T) {
+	d, ctx := testdb.New(t), context.Background()
+	conns := int(d.Pool.Config().MaxConns)
+	for range conns {
+		c, err := d.Pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Release()
+	}
+	const extra = 50
+	results := make(chan time.Duration, 16*conns+extra)
+	for range cap(results) {
+		go func() {
+			start := time.Now()
+			if err := d.WithConn(ctx, func(db.Querier) error { return nil }); !errors.Is(err, db.ErrBusy) {
+				t.Errorf("err = %v, want ErrBusy", err)
+			}
+			results <- time.Since(start)
+		}()
+	}
+	quick := 0
+	for range cap(results) {
+		if <-results < time.Second {
+			quick++
+		}
+	}
+	if quick != extra {
+		t.Errorf("%d were turned away at once, want %d", quick, extra)
+	}
+}
+
+// Right after a reset the statistics say that orders is empty, and it must still be read by its index.
+func TestLookupsUseTheIndexOnAnEmptyTable(t *testing.T) {
+	d, ctx := testdb.New(t), context.Background()
+	if _, err := d.Pool.Exec(ctx, `ANALYZE orders`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Pool.Query(ctx, `EXPLAIN UPDATE orders SET unit_id = 1 WHERE id = '00000000-0000-0000-0000-000000000000'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(plan, "\n"), "Seq Scan") {
+		t.Errorf("the plan scans the whole table:\n%s", strings.Join(plan, "\n"))
 	}
 }

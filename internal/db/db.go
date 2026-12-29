@@ -18,10 +18,11 @@ import (
 
 const (
 	acquireTimeout = 2 * time.Second
-	maxTxAttempts  = 4 // the first try plus three retries
+	waitersPerConn = 16 // beyond this many, a request would probably wait in vain
+	maxTxAttempts  = 4  // the first try plus three retries
 )
 
-// ErrBusy means no database connection became free in time. The caller should ask the client to retry.
+// ErrBusy means no database connection became free in time, or too many requests were already waiting. The caller should ask the client to retry.
 var ErrBusy = errors.New("database is busy")
 
 var txRetries = promauto.NewCounter(prometheus.CounterOpts{
@@ -38,7 +39,8 @@ type Querier interface {
 
 // DB is a connection pool that gives up quickly when it is exhausted.
 type DB struct {
-	Pool *pgxpool.Pool
+	Pool    *pgxpool.Pool
+	waiting chan struct{} // holds one entry for each request that is waiting for a connection
 }
 
 // Open creates a pool. It does not wait for the database to be reachable.
@@ -48,11 +50,15 @@ func Open(ctx context.Context, dsn string, maxConns int32) (*DB, error) {
 		return nil, fmt.Errorf("parse database address: %w", err)
 	}
 	cfg.MaxConns = maxConns
+	// Every hot query finds its rows by an index. A sale starts with an empty orders table, and until
+	// Postgres next gathers statistics it would believe that scanning the table is cheaper, which
+	// gets slower with every order.
+	cfg.ConnConfig.RuntimeParams["enable_seqscan"] = "off"
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create pool: %w", err)
 	}
-	return &DB{Pool: pool}, nil
+	return &DB{Pool: pool, waiting: make(chan struct{}, waitersPerConn*int(maxConns))}, nil
 }
 
 // Close closes every connection.
@@ -97,6 +103,12 @@ func (d *DB) runTx(ctx context.Context, iso pgx.TxIsoLevel, fn func(pgx.Tx) erro
 }
 
 func (d *DB) acquire(ctx context.Context) (*pgxpool.Conn, error) {
+	select {
+	case d.waiting <- struct{}{}:
+		defer func() { <-d.waiting }()
+	default:
+		return nil, ErrBusy
+	}
 	actx, cancel := context.WithTimeout(ctx, acquireTimeout)
 	defer cancel()
 	conn, err := d.Pool.Acquire(actx)

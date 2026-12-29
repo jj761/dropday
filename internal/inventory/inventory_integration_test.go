@@ -53,6 +53,7 @@ func reserve(t *testing.T, d *db.DB, s inventory.Strategy, sale sales.Sale, user
 	for {
 		r, err := inventory.Reserve(ctx, d, s, sale, user, inventory.NoRecorder{})
 		if errors.Is(err, db.ErrBusy) {
+			time.Sleep(20 * time.Millisecond)
 			continue
 		}
 		if err != nil {
@@ -77,7 +78,7 @@ func doubleSold(t *testing.T, d *db.DB, saleID string) int {
 		GROUP BY unit_id HAVING count(*) > 1) x`, saleID)
 }
 
-// storm sends every buyer at once and returns how many were given a unit. ErrBusy is retried, as a client would.
+// storm sends every buyer at once and returns how many were given a unit.
 func storm(t *testing.T, d *db.DB, s inventory.Strategy, sale sales.Sale, buyers int) int {
 	t.Helper()
 	var (
@@ -89,20 +90,10 @@ func storm(t *testing.T, d *db.DB, s inventory.Strategy, sale sales.Sale, buyers
 	for i := range buyers {
 		wg.Go(func() {
 			<-start
-			for {
-				r, err := inventory.Reserve(ctx, d, s, sale, fmt.Sprintf("u%d", i), inventory.NoRecorder{})
-				if errors.Is(err, db.ErrBusy) {
-					continue
-				}
-				if err != nil {
-					t.Errorf("reserve: %v", err)
-				}
-				if r.Outcome == inventory.Reserved {
-					mu.Lock()
-					won++
-					mu.Unlock()
-				}
-				return
+			if r := reserve(t, d, s, sale, fmt.Sprintf("u%d", i)); r.Outcome == inventory.Reserved {
+				mu.Lock()
+				won++
+				mu.Unlock()
 			}
 		})
 	}
