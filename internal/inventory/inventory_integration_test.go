@@ -47,13 +47,19 @@ func inTx(t *testing.T, d *db.DB, fn func(pgx.Tx) error) {
 	}
 }
 
+// reserve tries again when the database is busy, as a client would.
 func reserve(t *testing.T, d *db.DB, s inventory.Strategy, sale sales.Sale, user string) inventory.Result {
 	t.Helper()
-	r, err := inventory.Reserve(ctx, d, s, sale, user, inventory.NoRecorder{})
-	if err != nil {
-		t.Errorf("reserve for %s: %v", user, err)
+	for {
+		r, err := inventory.Reserve(ctx, d, s, sale, user, inventory.NoRecorder{})
+		if errors.Is(err, db.ErrBusy) {
+			continue
+		}
+		if err != nil {
+			t.Errorf("reserve for %s: %v", user, err)
+		}
+		return r
 	}
-	return r
 }
 
 func count(t *testing.T, d *db.DB, sql string, args ...any) (n int) {

@@ -63,12 +63,6 @@ func Insert(ctx context.Context, tx pgx.Tx, sale sales.Sale, userID string, unit
 	return o, nil
 }
 
-// SetUnit links a claimed unit to its order.
-func SetUnit(ctx context.Context, tx pgx.Tx, id uuid.UUID, unitID int) error {
-	_, err := tx.Exec(ctx, `UPDATE orders SET unit_id = $2 WHERE id = $1`, id, unitID)
-	return err
-}
-
 // Get reads an order.
 func Get(ctx context.Context, q db.Querier, id uuid.UUID) (Order, error) {
 	return scan(q.QueryRow(ctx, `SELECT `+columns+` FROM orders WHERE id = $1`, id))

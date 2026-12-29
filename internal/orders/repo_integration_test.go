@@ -28,10 +28,9 @@ func TestOrderStorage(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if o, err = orders.Insert(ctx, tx, sale, "u1", nil); err != nil {
-			return err
-		}
-		return orders.SetUnit(ctx, tx, o.ID, 2)
+		unit := 2
+		o, err = orders.Insert(ctx, tx, sale, "u1", &unit)
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)

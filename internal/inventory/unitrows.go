@@ -38,9 +38,11 @@ func (u unitRows) claim(ctx context.Context, tx pgx.Tx, sale sales.Sale, userID 
 		return orders.Order{}, err
 	}
 	order.UnitID = &unit
-	return order, orders.SetUnit(ctx, tx, order.ID, unit)
+	return order, nil
 }
 
+// claimFrom takes the first free unit from start onwards and links it to the order. Both changes are
+// one statement, because every trip to the database keeps a connection from the next buyer.
 func claimFrom(ctx context.Context, tx pgx.Tx, sale sales.Sale, order orders.Order, start int) (int, error) {
 	var unit int
 	err := tx.QueryRow(ctx, `
@@ -49,10 +51,13 @@ func claimFrom(ctx context.Context, tx pgx.Tx, sale sales.Sale, order orders.Ord
 			WHERE sale_id = $1 AND status = 'available' AND id >= $2
 			ORDER BY id LIMIT 1
 			FOR UPDATE SKIP LOCKED
+		), claimed AS (
+			UPDATE units u SET status = 'reserved', order_id = $3
+			FROM pick WHERE u.sale_id = pick.sale_id AND u.id = pick.id
+			RETURNING u.id
 		)
-		UPDATE units u SET status = 'reserved', order_id = $3
-		FROM pick WHERE u.sale_id = pick.sale_id AND u.id = pick.id
-		RETURNING u.id`, sale.ID, start, order.ID).Scan(&unit)
+		UPDATE orders o SET unit_id = claimed.id FROM claimed WHERE o.id = $3
+		RETURNING o.unit_id`, sale.ID, start, order.ID).Scan(&unit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errNothingClaimed
 	}
