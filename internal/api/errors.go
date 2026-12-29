@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -46,7 +47,9 @@ func toHTTPError(err error) *httpError {
 	switch {
 	case errors.As(err, &he):
 		return he
-	case errors.Is(err, db.ErrBusy), errors.Is(err, idempotency.ErrDuplicate):
+	case errors.Is(err, db.ErrBusy), errors.Is(err, idempotency.ErrDuplicate),
+		// Out of time is also just overload. Sending the same key again is safe, whatever happened.
+		errors.Is(err, context.DeadlineExceeded):
 		// A random wait keeps the rejected clients from all coming back at once.
 		return fail(http.StatusServiceUnavailable, "busy").with("retry_after_ms", 500+rand.IntN(1001)) // #nosec G404 -- only jitter
 	case errors.Is(err, idempotency.ErrKeyReused):
