@@ -21,6 +21,23 @@ type client struct {
 	base  string
 	start time.Time // everything is timed from here, by the monotonic clock
 	out   chan<- history.Event
+
+	// A buyer who finds every connection taken waits here, before the request starts. Inside the HTTP
+	// client that wait would use up the request's own time, and we would blame the shop for it.
+	slots  chan struct{}
+	delays chan<- time.Duration // how long each request waited for a slot
+}
+
+// slot waits for a free connection. It returns nil when ctx ends first.
+func (c *client) slot(ctx context.Context) (release func()) {
+	wanted := time.Now()
+	select {
+	case c.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	c.delays <- time.Since(wanted)
+	return func() { <-c.slots }
 }
 
 func newHTTPClient() *http.Client {
@@ -50,6 +67,11 @@ type responseBody struct {
 
 // send makes one request and records it, whatever happens to it.
 func (c *client) send(ctx context.Context, op, method, path string, b *buyer, key string) answer {
+	release := c.slot(ctx)
+	if release == nil {
+		return answer{Event: history.Event{Outcome: history.Unknown}} // never sent, so nothing to record
+	}
+	defer release()
 	a := answer{Event: history.Event{User: b.id, Op: op, Key: key, InvokeNS: int64(time.Since(c.start))}}
 	body, code, replayed, err := c.roundTrip(ctx, method, path, b.token, key)
 	a.ReturnNS = int64(time.Since(c.start))
@@ -121,6 +143,11 @@ type saleInfo struct {
 
 func (c *client) sale(ctx context.Context, id string) (saleInfo, error) {
 	var info saleInfo
+	release := c.slot(ctx)
+	if release == nil {
+		return info, ctx.Err()
+	}
+	defer release()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/sales/"+id, nil)
 	if err != nil {
 		return info, err

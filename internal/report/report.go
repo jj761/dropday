@@ -47,6 +47,7 @@ type Result struct {
 	BusyShare         float64        `json:"busy_share"` // of all reserve requests
 	UnknownShare      float64        `json:"unknown_share"`
 	Lag               swarm.Latency  `json:"lag"`
+	SendDelay         swarm.Latency  `json:"send_delay"`
 	Outcomes          map[string]int `json:"outcomes"`
 	Problems          []string       `json:"problems"` // empty means the run is valid and passed
 }
@@ -83,7 +84,8 @@ func Build(dir string) (Result, error) {
 }
 
 func (r *Result) compute(s swarm.Summary, timeline []audit.Report, final audit.Report, reserved map[int]int) {
-	r.Users, r.OrdersCreated, r.Outcomes, r.Lag = s.Users, s.OrdersCreated, s.Outcomes, s.Lag
+	r.Users, r.OrdersCreated, r.Outcomes = s.Users, s.OrdersCreated, s.Outcomes
+	r.Lag, r.SendDelay = s.Lag, s.SendDelay
 	r.ReserveLatency, r.WonLatency = s.ReserveLatency, s.WonLatency
 	r.Samples = len(timeline)
 	for _, a := range timeline {
@@ -127,7 +129,8 @@ func (r *Result) judge(s swarm.Summary, reserves int) {
 	bad := func(format string, args ...any) { r.Problems = append(r.Problems, fmt.Sprintf(format, args...)) }
 	r.Problems = []string{}
 	if !s.Valid {
-		bad("invalid run: buyers started late (p99 %.0f ms, the limit is 100 ms)", s.Lag.P99)
+		bad("invalid run: buyers started late (p99 %.0f ms) or requests waited in the simulator (p99 %.0f ms); the limit is 100 ms",
+			s.Lag.P99, s.SendDelay.P99)
 	}
 	if r.Samples == 0 || reserves == 0 {
 		bad("invalid run: nothing was measured")

@@ -20,9 +20,11 @@ import (
 
 	"dropday/internal/auth"
 	"dropday/internal/history"
+
+	"github.com/HdrHistogram/hdrhistogram-go"
 )
 
-// maxLag is how late buyers may start before the run no longer shows the crowd we asked for.
+// maxLag is how late buyers may start, and how long requests may wait inside the simulator, before the run no longer shows the crowd we asked for.
 const maxLag = 100 * time.Millisecond
 
 // Config describes one run.
@@ -49,8 +51,9 @@ type Summary struct {
 	Requests       int            `json:"requests"`
 	PeakActive     int64          `json:"peak_active"`
 	PeakMemoryMB   uint64         `json:"peak_memory_mb"`
-	Lag            Latency        `json:"lag"`
-	Valid          bool           `json:"valid"` // the crowd arrived on time
+	Lag            Latency        `json:"lag"`        // how late buyers started
+	SendDelay      Latency        `json:"send_delay"` // how long requests waited for a connection of the simulator
+	Valid          bool           `json:"valid"`      // the crowd arrived, and sent its requests, on time
 	OrdersCreated  int            `json:"orders_created"`
 	Outcomes       map[string]int `json:"outcomes"`
 	ReserveLatency Latency        `json:"reserve_latency"`
@@ -66,7 +69,11 @@ type tick struct {
 func Run(ctx context.Context, cfg Config) (Summary, error) {
 	start := time.Now()
 	events := make(chan history.Event, 1<<16)
-	c := &client{http: newHTTPClient(), base: cfg.BaseURL, start: start, out: events}
+	delays := make(chan time.Duration, 1<<16)
+	c := &client{
+		http: newHTTPClient(), base: cfg.BaseURL, start: start, out: events,
+		slots: make(chan struct{}, maxConnections), delays: delays,
+	}
 
 	info, err := c.sale(ctx, cfg.Sale)
 	if err != nil {
@@ -124,22 +131,24 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	go sample(start, &active, ticks, done)
 
 	s := Summary{Sale: cfg.Sale, Users: cfg.Users, Seed: cfg.Seed, StartsAt: info.StartsAt}
-	lag := newHistogram()
+	lag, delay := newHistogram(), newHistogram()
 	var writeErr error
 	take := func(e history.Event) {
 		if err := rec.add(e); err != nil && writeErr == nil {
 			writeErr = err
 		}
 	}
-	addLag := func(d time.Duration) {
-		_ = lag.RecordValue(max(1, d.Microseconds()))
+	record := func(h *hdrhistogram.Histogram, d time.Duration) {
+		_ = h.RecordValue(min(max(1, d.Microseconds()), h.HighestTrackableValue()))
 	}
 	for running := true; running; {
 		select {
 		case e := <-events:
 			take(e)
 		case d := <-lags:
-			addLag(d)
+			record(lag, d)
+		case d := <-delays:
+			record(delay, d)
 		case t := <-ticks:
 			rec.second(t.at).active = t.active
 			s.PeakActive = max(s.PeakActive, t.active)
@@ -155,7 +164,10 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 		take(<-events)
 	}
 	for len(lags) > 0 {
-		addLag(<-lags)
+		record(lag, <-lags)
+	}
+	for len(delays) > 0 {
+		record(delay, <-delays)
 	}
 	for _, offset := range arrivals {
 		rec.second(rec.opening+offset).arrivals++
@@ -165,8 +177,9 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	}
 	s.Seconds = time.Since(opensAt).Seconds()
 	s.Requests, s.OrdersCreated, s.Outcomes = rec.requests, len(rec.orders), rec.outcomes
-	s.Lag, s.ReserveLatency, s.WonLatency = latencyOf(lag), latencyOf(rec.reserve), latencyOf(rec.won)
-	s.Valid = s.Lag.P99 <= float64(maxLag.Milliseconds())
+	s.Lag, s.SendDelay = latencyOf(lag), latencyOf(delay)
+	s.ReserveLatency, s.WonLatency = latencyOf(rec.reserve), latencyOf(rec.won)
+	s.Valid = max(s.Lag.P99, s.SendDelay.P99) <= float64(maxLag.Milliseconds())
 	return s, writeResults(cfg.OutDir, rec, s)
 }
 
