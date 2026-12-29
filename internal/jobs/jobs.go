@@ -66,12 +66,27 @@ func runOnce(ctx context.Context, name string, job Job) {
 	}
 }
 
+// The times at which the open items of each job became due. Lag is measured from the oldest.
+const (
+	DueHolds    = `SELECT min(reserved_until) FROM orders WHERE status = 'reserved'`
+	DuePayments = `SELECT min(next_check_at) FROM payments WHERE status IN ('creating', 'processing', 'unknown')`
+	DueRefunds  = `SELECT min(next_check_at) FROM refunds WHERE status = 'requested'`
+	DueMessages = `SELECT min(next_attempt_at) FROM outbox WHERE processed_at IS NULL`
+)
+
+// WithLag measures how far behind a job is before each round.
+func WithLag(d *db.DB, name, due string, job Job) Job {
+	return func(ctx context.Context) (int, error) {
+		if err := measureLag(ctx, d, name, due); err != nil {
+			return 0, err
+		}
+		return job(ctx)
+	}
+}
+
 // ExpireHolds ends every hold that has run out and puts the units back on sale.
 func ExpireHolds(d *db.DB, opts inventory.Options) Job {
 	return func(ctx context.Context) (int, error) {
-		if err := measureLag(ctx, d); err != nil {
-			return 0, err
-		}
 		total := 0
 		for {
 			n, err := expireBatch(ctx, d, opts)
@@ -83,13 +98,11 @@ func ExpireHolds(d *db.DB, opts inventory.Options) Job {
 	}
 }
 
-func measureLag(ctx context.Context, d *db.DB) error {
+func measureLag(ctx context.Context, d *db.DB, name, due string) error {
 	return d.WithConn(ctx, func(q db.Querier) error {
 		var seconds float64
-		err := q.QueryRow(ctx, `
-			SELECT greatest(0, coalesce(extract(epoch FROM now() - min(reserved_until)), 0))::float8
-			FROM orders WHERE status = 'reserved'`).Scan(&seconds)
-		jobLag.WithLabelValues("expire_holds").Set(seconds)
+		err := q.QueryRow(ctx, `SELECT greatest(0, coalesce(extract(epoch FROM now() - (`+due+`)), 0))::float8`).Scan(&seconds)
+		jobLag.WithLabelValues(name).Set(seconds)
 		return err
 	})
 }

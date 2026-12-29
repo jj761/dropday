@@ -19,6 +19,7 @@ import (
 	"dropday/internal/auth"
 	"dropday/internal/db"
 	"dropday/internal/hints"
+	"dropday/internal/payments"
 	"dropday/internal/testdb"
 
 	"github.com/google/uuid"
@@ -40,7 +41,8 @@ func newShop(t *testing.T, redisAddr string) *shop {
 	d := testdb.New(t)
 	rdb := hints.NewRedis(redisAddr, hints.WritePatience)
 	t.Cleanup(func() { _ = rdb.Close() })
-	srv := api.New(api.Config{DB: d, Hints: hints.NewReader(rdb), AuthKey: authKey, AdminToken: "admin", AllowReset: true})
+	srv := api.New(api.Config{DB: d, Hints: hints.NewReader(rdb), AuthKey: authKey, AdminToken: "admin", AllowReset: true,
+		Payments: &payments.Service{DB: d, Provider: payments.NewClient("http://127.0.0.1:1")}, WebhookKey: []byte("hook")})
 	s := &shop{t: t, db: d, redis: rdb, public: httptest.NewServer(srv.Public()), admin: httptest.NewServer(srv.Admin())}
 	t.Cleanup(s.public.Close)
 	t.Cleanup(s.admin.Close)
@@ -136,7 +138,6 @@ func TestReserveCancelAndReadAnOrder(t *testing.T) {
 	}
 	s.as("u2", "GET", path, "", "").expect(t, 403, "not_your_order")
 	s.as("u2", "DELETE", path, "", "").expect(t, 403, "not_your_order")
-	s.as("u1", "POST", path+"/checkout", "k3", "").expect(t, 501, "checkout_not_available")
 	s.as("u1", "DELETE", path, "", "").expect(t, 200, "")
 	if r := s.as("u1", "DELETE", path, "", "").expect(t, 409, "invalid_state"); r.body["status"] != "cancelled" {
 		t.Errorf("second cancel: %+v", r)

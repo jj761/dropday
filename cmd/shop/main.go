@@ -19,6 +19,8 @@ import (
 	"dropday/internal/hints"
 	"dropday/internal/inventory"
 	"dropday/internal/jobs"
+	"dropday/internal/outbox"
+	"dropday/internal/payments"
 	"dropday/internal/service"
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -72,9 +74,9 @@ func run(ctx context.Context, command string) error {
 }
 
 func serve(ctx context.Context, d *db.DB) error {
-	authKey := os.Getenv("DD_AUTH_KEY")
-	if authKey == "" {
-		return errors.New("DD_AUTH_KEY is not set") // an empty key would let anyone forge tokens
+	authKey, webhookKey := os.Getenv("DD_AUTH_KEY"), os.Getenv("DD_WEBHOOK_KEY")
+	if authKey == "" || webhookKey == "" {
+		return errors.New("DD_AUTH_KEY and DD_WEBHOOK_KEY must be set") // an empty key would let anyone forge tokens or payments
 	}
 	if err := db.MigrateWhenReady(ctx, d, db.ShopSchema); err != nil {
 		return err
@@ -85,9 +87,15 @@ func serve(ctx context.Context, d *db.DB) error {
 	srv := api.New(api.Config{
 		DB: d, Hints: hints.NewReader(rdb), AuthKey: []byte(authKey),
 		AdminToken: os.Getenv("DD_ADMIN_TOKEN"), AllowReset: os.Getenv("DD_ALLOW_RESET") == "1",
-		Inventory: inventoryOptions(),
+		Inventory: inventoryOptions(), Payments: paymentService(d), WebhookKey: []byte(webhookKey),
 	})
-	return service.Listen(ctx, map[string]http.Handler{":8080": srv.Public(), ":9101": srv.Admin()})
+	err := service.Listen(ctx, map[string]http.Handler{":8080": srv.Public(), ":9101": srv.Admin()})
+	srv.Wait()
+	return err
+}
+
+func paymentService(d *db.DB) *payments.Service {
+	return &payments.Service{DB: d, Provider: payments.NewClient(os.Getenv("DD_PAYFAKE_URL")), Inventory: inventoryOptions()}
 }
 
 func inventoryOptions() inventory.Options {
@@ -106,7 +114,14 @@ func work(ctx context.Context, d *db.DB) error {
 	start := func(name string, every time.Duration, job jobs.Job) {
 		wg.Go(func() { jobs.Loop(ctx, name, every, job) })
 	}
-	start("expire_holds", time.Second, jobs.ExpireHolds(d, inventoryOptions()))
+	pay := paymentService(d)
+	withLag := func(name string, every time.Duration, due string, job jobs.Job) {
+		start(name, every, jobs.WithLag(d, name, due, job))
+	}
+	withLag("expire_holds", time.Second, jobs.DueHolds, jobs.ExpireHolds(d, inventoryOptions()))
+	withLag("reconcile_payments", 2*time.Second, jobs.DuePayments, pay.Reconcile)
+	withLag("reconcile_refunds", 2*time.Second, jobs.DueRefunds, pay.ReconcileRefunds)
+	withLag("outbox", 200*time.Millisecond, jobs.DueMessages, outbox.Relay(d, pay.Senders(os.Getenv("DD_MAIL_URL"))))
 	start("refresh_hints", 250*time.Millisecond, jobs.RefreshHints(d, rdb))
 	start("delete_old_keys", time.Hour, jobs.DeleteOldKeys(d))
 

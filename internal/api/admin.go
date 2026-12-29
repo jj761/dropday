@@ -23,6 +23,7 @@ func (s *Server) Admin() http.Handler {
 	mux.Handle("POST /admin/sales", handle(s.adminOnly(s.createSale)))
 	mux.Handle("DELETE /admin/sales/{id}", handle(s.adminOnly(s.deleteSale)))
 	mux.Handle("GET /admin/stats", handle(s.adminOnly(s.stats)))
+	mux.Handle("GET /admin/backlog", handle(s.adminOnly(s.backlog)))
 	return wrap(mux)
 }
 
@@ -102,6 +103,22 @@ func (s *Server) deleteSale(w http.ResponseWriter, r *http.Request) error {
 	s.sales.forget(id)
 	s.cfg.Hints.Forget(ctx, id)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	return nil
+}
+
+// backlog counts the work that is still going on after the last buyer has left. A sale has settled when
+// all of these are zero.
+func (s *Server) backlog(w http.ResponseWriter, r *http.Request) error {
+	var open, payments, messages int
+	if err := s.cfg.DB.WithConn(r.Context(), func(q db.Querier) error {
+		return q.QueryRow(r.Context(), `
+			SELECT (SELECT count(*) FROM orders WHERE status IN ('reserved', 'payment_pending', 'refund_pending')),
+			       (SELECT count(*) FROM payments WHERE status IN ('creating', 'processing', 'unknown')),
+			       (SELECT count(*) FROM outbox WHERE processed_at IS NULL)`).Scan(&open, &payments, &messages)
+	}); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"open_orders": open, "open_payments": payments, "outbox": messages})
 	return nil
 }
 

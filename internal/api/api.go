@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"dropday/internal/auth"
@@ -16,6 +17,7 @@ import (
 	"dropday/internal/idempotency"
 	"dropday/internal/inventory"
 	"dropday/internal/orders"
+	"dropday/internal/payments"
 	"dropday/internal/sales"
 
 	"github.com/google/uuid"
@@ -37,6 +39,8 @@ type Config struct {
 	AdminToken string
 	AllowReset bool
 	Inventory  inventory.Options
+	Payments   *payments.Service
+	WebhookKey []byte
 }
 
 // Server answers the shop's requests.
@@ -44,6 +48,8 @@ type Server struct {
 	cfg    Config
 	sales  *saleCache
 	logins *loginLimiter
+
+	background sync.WaitGroup
 }
 
 // New returns a server.
@@ -61,9 +67,8 @@ func (s *Server) Public() http.Handler {
 	mux.Handle("POST /sales/{sale}/reserve", handle(s.reserve))
 	mux.Handle("GET /orders/{id}", handle(s.getOrder))
 	mux.Handle("DELETE /orders/{id}", handle(s.cancelOrder))
-	mux.Handle("POST /orders/{id}/checkout", handle(func(http.ResponseWriter, *http.Request) error {
-		return fail(http.StatusNotImplemented, "checkout_not_available")
-	}))
+	mux.Handle("POST /orders/{id}/checkout", handle(s.checkout))
+	mux.Handle("POST /webhooks/payments", handle(s.paymentWebhook))
 	return wrap(mux)
 }
 
