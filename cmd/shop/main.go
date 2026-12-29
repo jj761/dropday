@@ -63,7 +63,7 @@ func run(ctx context.Context, command string) error {
 	defer d.Close()
 	switch command {
 	case "migrate":
-		return db.Migrate(ctx, d)
+		return db.Migrate(ctx, d, db.ShopSchema)
 	case "worker":
 		return work(ctx, d)
 	default:
@@ -76,7 +76,7 @@ func serve(ctx context.Context, d *db.DB) error {
 	if authKey == "" {
 		return errors.New("DD_AUTH_KEY is not set") // an empty key would let anyone forge tokens
 	}
-	if err := migrateWhenReady(ctx, d); err != nil {
+	if err := db.MigrateWhenReady(ctx, d, db.ShopSchema); err != nil {
 		return err
 	}
 	rdb := hints.NewRedis(os.Getenv("DD_REDIS"), hints.ReadPatience)
@@ -96,7 +96,7 @@ func inventoryOptions() inventory.Options {
 
 // work runs every background job side by side. It is safe to start as many workers as you like.
 func work(ctx context.Context, d *db.DB) error {
-	if err := migrateWhenReady(ctx, d); err != nil {
+	if err := db.MigrateWhenReady(ctx, d, db.ShopSchema); err != nil {
 		return err
 	}
 	rdb := hints.NewRedis(os.Getenv("DD_REDIS"), hints.WritePatience)
@@ -116,20 +116,4 @@ func work(ctx context.Context, d *db.DB) error {
 	err := service.Listen(ctx, map[string]http.Handler{":9101": mux})
 	wg.Wait()
 	return err
-}
-
-// migrateWhenReady keeps trying, because Postgres may still be starting.
-func migrateWhenReady(ctx context.Context, d *db.DB) error {
-	for {
-		err := db.Migrate(ctx, d)
-		if err == nil {
-			return nil
-		}
-		slog.Warn("database is not ready, trying again", "err", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
-		}
-	}
 }

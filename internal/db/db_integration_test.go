@@ -22,7 +22,7 @@ func TestMigrateIsSafeToRunTogetherAndAgain(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 5 {
 		wg.Go(func() {
-			if err := db.Migrate(context.Background(), d); err != nil {
+			if err := db.Migrate(context.Background(), d, db.ShopSchema); err != nil {
 				t.Errorf("migrate: %v", err)
 			}
 		})

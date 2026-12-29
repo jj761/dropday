@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"testing"
@@ -20,8 +21,14 @@ import (
 
 const templateLock = 7_310_002
 
-// New clones the migrated template database and drops the clone when the test ends.
+// New returns an empty shop database that is dropped when the test ends.
 func New(t testing.TB) *db.DB {
+	t.Helper()
+	return With(t, db.ShopSchema)
+}
+
+// With does the same for any schema. It clones a migrated template, which is much faster than migrating.
+func With(t testing.TB, schema fs.FS) *db.DB {
 	t.Helper()
 	ctx := context.Background()
 	base := os.Getenv("DD_TEST_PG")
@@ -34,7 +41,7 @@ func New(t testing.TB) *db.DB {
 	}
 	t.Cleanup(func() { _ = admin.Close(context.Background()) })
 
-	template, err := ensureTemplate(ctx, admin, base)
+	template, err := ensureTemplate(ctx, admin, base, schema)
 	if err != nil {
 		t.Fatalf("prepare template database: %v", err)
 	}
@@ -62,12 +69,12 @@ func uuidBytes() []byte {
 
 // ensureTemplate creates the template once per schema version. The hash in the name means a changed
 // migration gets a new template. The lock is needed because test packages run in parallel processes.
-func ensureTemplate(ctx context.Context, admin *pgx.Conn, base string) (string, error) {
-	schema, err := db.SchemaFiles()
+func ensureTemplate(ctx context.Context, admin *pgx.Conn, base string, schema fs.FS) (string, error) {
+	files, err := db.SchemaFiles(schema)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(schema)
+	sum := sha256.Sum256(files)
 	name := "dd_template_" + hex.EncodeToString(sum[:6])
 
 	if _, err := admin.Exec(ctx, `SELECT pg_advisory_lock($1)`, templateLock); err != nil {
@@ -85,20 +92,20 @@ func ensureTemplate(ctx context.Context, admin *pgx.Conn, base string) (string, 
 	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		return "", err
 	}
-	if err := migrate(ctx, withDatabase(base, name)); err != nil {
+	if err := migrate(ctx, withDatabase(base, name), schema); err != nil {
 		_, _ = admin.Exec(ctx, "DROP DATABASE "+name+" WITH (FORCE)")
 		return "", fmt.Errorf("migrate template: %w", err)
 	}
 	return name, nil
 }
 
-func migrate(ctx context.Context, dsn string) error {
+func migrate(ctx context.Context, dsn string, schema fs.FS) error {
 	d, err := db.Open(ctx, dsn, 2)
 	if err != nil {
 		return err
 	}
 	defer d.Close() // a template cannot be cloned while someone is connected to it
-	return db.Migrate(ctx, d)
+	return db.Migrate(ctx, d, schema)
 }
 
 func withDatabase(dsn, name string) string {
