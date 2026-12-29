@@ -14,6 +14,8 @@ type Habits struct {
 	DoubleClick float64 // chance of sending the same reserve twice at once
 	Abandon     float64 // chance of reserving and then doing nothing
 	Cancel      float64 // chance of reserving and then cancelling
+	DoublePay   float64 // chance of sending the same checkout twice at once
+	TryAgain    float64 // chance of starting over after a declined payment
 
 	Patience             time.Duration // how long to keep trying for a unit
 	MaxWait              time.Duration // longest pause between two attempts
@@ -21,15 +23,18 @@ type Habits struct {
 	ResendMin, ResendMax time.Duration // after "busy" or no answer at all
 	MaxResends           int
 	ThinkMin, ThinkMax   time.Duration // holding a unit before deciding
+	StatusEvery          time.Duration // looking whether the payment went through
+	StatusPatience       time.Duration // how long to keep looking; the shop decides long before
 }
 
 // DefaultHabits is the crowd used in the experiments.
 var DefaultHabits = Habits{
-	DoubleClick: 0.03, Abandon: 0.12, Cancel: 0.04,
+	DoubleClick: 0.03, Abandon: 0.12, Cancel: 0.04, DoublePay: 0.02, TryAgain: 0.5,
 	Patience: 120 * time.Second, MaxWait: 8 * time.Second,
 	PollMin: time.Second, PollMax: 2 * time.Second,
 	ResendMin: 500 * time.Millisecond, ResendMax: 2 * time.Second, MaxResends: 6,
 	ThinkMin: 3 * time.Second, ThinkMax: 60 * time.Second,
+	StatusEvery: 2 * time.Second, StatusPatience: 10 * time.Minute,
 }
 
 type buyer struct {
@@ -72,13 +77,21 @@ func (b *buyer) run(ctx context.Context) {
 	if !b.waitForOpening(ctx) {
 		return
 	}
-	held, ok := b.getUnit(ctx)
-	if !ok || !sleep(ctx, b.between(b.habits.ThinkMin, b.habits.ThinkMax)) {
-		return
-	}
-	// Until checkout exists, everybody who does not cancel lets the hold run out.
-	if roll := b.rng.Float64(); roll >= b.habits.Abandon && roll < b.habits.Abandon+b.habits.Cancel {
-		b.cancel(ctx, held.OrderID)
+	for {
+		held, ok := b.getUnit(ctx)
+		if !ok || !sleep(ctx, b.between(b.habits.ThinkMin, b.habits.ThinkMax)) {
+			return
+		}
+		switch roll := b.rng.Float64(); {
+		case roll < b.habits.Abandon:
+			return // the hold runs out by itself
+		case roll < b.habits.Abandon+b.habits.Cancel:
+			b.cancel(ctx, held.OrderID)
+			return
+		}
+		if b.pay(ctx, held.OrderID) != history.PaymentFailed || b.rng.Float64() >= b.habits.TryAgain {
+			return
+		}
 	}
 }
 
@@ -120,10 +133,15 @@ func (b *buyer) getUnit(ctx context.Context) (answer, bool) {
 // key, which is safe because the shop answers a repeated key with the original result.
 func (b *buyer) reserve(ctx context.Context) answer {
 	key, path := b.newKey(), "/sales/"+b.saleID+"/reserve"
-	send := func() answer { return b.client.send(ctx, history.OpReserve, "POST", path, b, key) }
+	return b.insist(ctx, b.habits.DoubleClick, func() answer {
+		return b.client.send(ctx, history.OpReserve, "POST", path, b, key, "")
+	})
+}
 
+// insist sends a request, sometimes twice at once, and again for as long as there is no clear answer.
+func (b *buyer) insist(ctx context.Context, twice float64, send func() answer) answer {
 	var a answer
-	if b.rng.Float64() < b.habits.DoubleClick {
+	if b.rng.Float64() < twice {
 		second := make(chan answer, 1)
 		go func() { second <- send() }()
 		a = send()
@@ -142,9 +160,26 @@ func (b *buyer) reserve(ctx context.Context) answer {
 	return a
 }
 
+// pay checks out and then watches the order until it is decided. It returns the last status seen.
+func (b *buyer) pay(ctx context.Context, orderID string) string {
+	key, path := b.newKey(), "/orders/"+orderID
+	a := b.insist(ctx, b.habits.DoublePay, func() answer {
+		return b.client.send(ctx, history.OpCheckout, "POST", path+"/checkout", b, key, orderID)
+	})
+	deadline := time.Now().Add(b.habits.StatusPatience)
+	// Without a clear answer the order may be in payment or not, so looking is the only way to know.
+	for a.Outcome == history.PaymentPending || unclear(a) {
+		if time.Now().After(deadline) || !sleep(ctx, b.habits.StatusEvery) {
+			break
+		}
+		a = b.client.send(ctx, history.OpStatus, "GET", path, b, "", orderID)
+	}
+	return a.Outcome
+}
+
 func (b *buyer) cancel(ctx context.Context, orderID string) {
 	for range b.habits.MaxResends + 1 {
-		a := b.client.send(ctx, history.OpCancel, "DELETE", "/orders/"+orderID, b, "")
+		a := b.client.send(ctx, history.OpCancel, "DELETE", "/orders/"+orderID, b, "", orderID)
 		if !unclear(a) || !sleep(ctx, b.between(b.habits.ResendMin, b.habits.ResendMax)) {
 			return
 		}

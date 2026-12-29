@@ -32,7 +32,7 @@ func latencyOf(h *hdrhistogram.Histogram) Latency {
 }
 
 // csvOutcomes are the per-second columns. Everything else is counted as "other".
-var csvOutcomes = []string{"reserved", "already_have", "unavailable_db", "unavailable_hint", "sold_out", "busy", "unknown", "cancelled", "other"}
+var csvOutcomes = []string{"reserved", "already_have", "unavailable_db", "unavailable_hint", "sold_out", "busy", "unknown", "cancelled", "checkout", "status", "other"}
 
 type second struct {
 	arrivals int
@@ -98,6 +98,12 @@ func (r *recorder) add(e history.Event) error {
 }
 
 func column(e history.Event) string {
+	switch {
+	case e.Outcome == history.Busy || e.Outcome == history.Unknown:
+		return e.Outcome
+	case e.Op == history.OpCheckout || e.Op == history.OpStatus:
+		return e.Op
+	}
 	switch e.Outcome {
 	case history.Reserved:
 		if e.Replayed {
@@ -109,7 +115,7 @@ func column(e history.Event) string {
 			return "unavailable_hint"
 		}
 		return "unavailable_db"
-	case history.AlreadyHave, history.SoldOut, history.Busy, history.Unknown, history.Cancelled:
+	case history.AlreadyHave, history.SoldOut, history.Cancelled:
 		return e.Outcome
 	}
 	return "other"

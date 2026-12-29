@@ -49,7 +49,7 @@ type fakeShop struct {
 }
 
 func (f *fakeShop) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/sales/") {
 		_ = json.NewEncoder(w).Encode(saleInfo{Status: "live", StartsAt: f.opens})
 		return
 	}
@@ -57,13 +57,14 @@ func (f *fakeShop) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	n := f.calls[user]
 	f.calls[user]++
-	f.keys[user] = append(f.keys[user], r.Method+" "+r.Header.Get("Idempotency-Key"))
+	f.keys[user] = append(f.keys[user], strings.TrimSpace(r.Method+" "+r.Header.Get("Idempotency-Key")))
 	f.mu.Unlock()
 	code, body := f.script(user, n)
 	w.WriteHeader(code)
 	_, _ = w.Write([]byte(body))
 }
 
+// play runs a small crowd. Buyers who get a unit abandon it, unless the test changes that.
 func play(t *testing.T, users int, change func(*Habits), script func(string, int) (int, string)) (*fakeShop, Summary, []history.Event) {
 	t.Helper()
 	shop := &fakeShop{opens: time.Now().Add(spikeBefore + 500*time.Millisecond), script: script, keys: map[string][]string{}, calls: map[string]int{}}
@@ -71,7 +72,7 @@ func play(t *testing.T, users int, change func(*Habits), script func(string, int
 	defer srv.Close()
 	ms := time.Millisecond
 	h := Habits{Patience: 200 * ms, MaxWait: 20 * ms, PollMin: ms, PollMax: 2 * ms, ResendMin: ms, ResendMax: 2 * ms,
-		MaxResends: 3, ThinkMin: ms, ThinkMax: 2 * ms}
+		MaxResends: 3, ThinkMin: ms, ThinkMax: 2 * ms, Abandon: 1, StatusEvery: ms, StatusPatience: 200 * ms}
 	change(&h)
 	dir := t.TempDir()
 	s, err := Run(context.Background(), Config{BaseURL: srv.URL, Sale: "s", Users: users, Duration: 50 * ms, Spike: 0.5, Seed: 7, AuthKey: []byte("k"), OutDir: dir, Habits: h})
@@ -143,7 +144,7 @@ func TestSoldOutBuyersLeave(t *testing.T) {
 
 func TestDoubleClicksAndCancels(t *testing.T) {
 	t.Parallel()
-	shop, s, _ := play(t, 200, func(h *Habits) { h.DoubleClick, h.Abandon, h.Cancel = 0.5, 0, 0.5 }, func(user string, _ int) (int, string) {
+	shop, s, _ := play(t, 200, func(h *Habits) { h.DoubleClick, h.Abandon, h.Cancel = 0.5, 0.5, 0.5 }, func(user string, _ int) (int, string) {
 		return 201, fmt.Sprintf(`{"order_id":"%s","unit_id":1,"status":"reserved"}`, user)
 	})
 	doubles := 0
@@ -167,5 +168,47 @@ func TestDoubleClicksAndCancels(t *testing.T) {
 	}
 	if s.OrdersCreated != 200 {
 		t.Errorf("orders = %d", s.OrdersCreated)
+	}
+}
+
+func TestPaying(t *testing.T) {
+	t.Parallel()
+	won := func(order string) string {
+		return fmt.Sprintf(`{"order_id":%q,"unit_id":3,"status":"reserved"}`, order)
+	}
+	script := []struct {
+		code int
+		body string
+	}{
+		{201, won("o1")},
+		{502, `bad gateway`}, // the checkout is sent again with the same key
+		{202, `{"status":"payment_pending"}`},
+		{200, `{"id":"o1","status":"payment_pending"}`},
+		{503, `{"error":"busy"}`}, // no answer about the status, so the buyer looks again
+		{200, `{"id":"o1","status":"payment_failed"}`},
+		{201, won("o2")}, // and starts over
+		{200, `{"status":"paid"}`},
+	}
+	shop, s, events := play(t, 1, func(h *Habits) { h.Abandon, h.TryAgain = 0, 1 }, func(_ string, n int) (int, string) {
+		if n >= len(script) {
+			return 500, `{}`
+		}
+		return script[n].code, script[n].body
+	})
+	keys := shop.keys["u000001"]
+	if len(keys) != len(script) {
+		t.Fatalf("%d requests, want %d: %v", len(keys), len(script), keys)
+	}
+	if keys[1] != keys[2] || keys[0] == keys[1] || keys[3] != "GET" || keys[6] == keys[0] || keys[7] == keys[1] {
+		t.Errorf("keys = %v", keys)
+	}
+	var got []string
+	for _, e := range events {
+		got = append(got, e.Op+":"+e.Outcome+":"+e.OrderID)
+	}
+	want := []string{"reserve:reserved:o1", "checkout:unknown:o1", "checkout:payment_pending:o1", "status:payment_pending:o1", "status:busy:o1",
+		"status:payment_failed:o1", "reserve:reserved:o2", "checkout:paid:o2"}
+	if !slices.Equal(got, want) || s.OrdersCreated != 2 {
+		t.Errorf("history = %v\nwant %v", got, want)
 	}
 }

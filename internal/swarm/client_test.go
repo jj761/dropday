@@ -26,7 +26,7 @@ func TestWaitingForAConnectionIsNotTheShopsLatency(t *testing.T) {
 	c := &client{http: newHTTPClient(), base: srv.URL, start: time.Now(), out: events, slots: make(chan struct{}, 1), delays: delays}
 	var wg sync.WaitGroup
 	for range requests {
-		wg.Go(func() { c.send(context.Background(), history.OpReserve, "POST", "/", &buyer{}, "k") })
+		wg.Go(func() { c.send(context.Background(), history.OpReserve, "POST", "/", &buyer{}, "k", "") })
 	}
 	wg.Wait()
 

@@ -65,8 +65,8 @@ type responseBody struct {
 	RetryAfterMS int    `json:"retry_after_ms"`
 }
 
-// send makes one request and records it, whatever happens to it.
-func (c *client) send(ctx context.Context, op, method, path string, b *buyer, key string) answer {
+// send makes one request and records it, whatever happens to it. Requests about an existing order name it.
+func (c *client) send(ctx context.Context, op, method, path string, b *buyer, key, orderID string) answer {
 	release := c.slot(ctx)
 	if release == nil {
 		return answer{Event: history.Event{Outcome: history.Unknown}} // never sent, so nothing to record
@@ -78,6 +78,9 @@ func (c *client) send(ctx context.Context, op, method, path string, b *buyer, ke
 	a.Code, a.Replayed = code, replayed
 	a.Outcome = outcome(op, code, body, err)
 	a.OrderID, a.UnitID, a.Source = body.OrderID, body.UnitID, body.Source
+	if orderID != "" {
+		a.OrderID = orderID
+	}
 	a.retryAfter = time.Duration(body.RetryAfterMS) * time.Millisecond
 	c.out <- a.Event
 	return a
@@ -114,6 +117,8 @@ func outcome(op string, code int, body responseBody, err error) string {
 		return history.Unknown
 	case op == history.OpCancel && code == http.StatusOK:
 		return history.Cancelled
+	case (op == history.OpCheckout || op == history.OpStatus) && code/100 == 2 && body.Status != "":
+		return body.Status
 	case body.AlreadyHave:
 		return history.AlreadyHave
 	case code == http.StatusCreated:
@@ -128,6 +133,8 @@ func outcome(op string, code int, body responseBody, err error) string {
 		return history.Unavailable
 	case body.Error == "invalid_state":
 		return history.InvalidState
+	case body.Error == "expired":
+		return history.Expired
 	case code >= 500:
 		// The proxy or the shop failed on the way, so the request may have been carried out.
 		return history.Unknown
