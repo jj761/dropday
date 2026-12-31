@@ -82,7 +82,7 @@ services:
   haproxy:
     image: haproxy:3.4.10-alpine
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${DD_HTTP_PORT:-8080}:8080"
       - "127.0.0.1:8404:8404"
       - "127.0.0.1:8405:8405"
     volumes:
