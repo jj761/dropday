@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drop Day</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
+    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
+    --sold: #257de0; --reserved: #f47230; --good: #006c10; --critical: #dc3c3d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
+      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
+      --sold: #338ced; --reserved: #e76624; --good: #53c556; --critical: #dc3c3d;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; }
+  body { background: var(--page); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px; }
+  header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
+  h1 { font-size: 24px; }
+  #link { color: var(--ink-2); }
+  #link.lost { color: var(--critical); font-weight: 600; }
+  #sales { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(560px, 100%), 1fr)); gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+  h2 { font-size: 22px; overflow-wrap: anywhere; }
+  h3 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 18px 0 8px; }
+  .clock { color: var(--ink-2); white-space: nowrap; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
+  .tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  .tile b { display: block; font-size: 34px; line-height: 1.15; font-weight: 650; }
+  .crowd .tile b { font-size: 26px; }
+  .tile span { color: var(--ink-2); font-size: 14px; }
+  .tile.ok b::after { content: " ✓"; font-size: 20px; color: var(--good); }
+  .tile.bad { background: var(--critical); border-color: var(--critical); }
+  .tile.bad b, .tile.bad span { color: #fff; }
+  .tile.bad b::after { content: " ✕"; font-size: 20px; }
+  .violations { margin-top: 10px; padding: 0; list-style: none; font-size: 14px; }
+  .violations li { border-left: 3px solid var(--critical); padding: 2px 0 2px 10px; margin-top: 6px; overflow-wrap: anywhere; }
+  .legend { display: flex; gap: 16px; color: var(--ink-2); font-size: 14px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .plot { position: relative; }
+  canvas { display: block; width: 100%; height: 200px; }
+  .tip { position: absolute; top: 6px; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 9px; font-size: 13px; white-space: nowrap; }
+  ol { list-style: none; padding: 0; font-size: 15px; }
+  .feed { height: 17.5em; overflow: hidden; margin-top: 10px; }
+  .feed li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  time { color: var(--ink-2); font-variant-numeric: tabular-nums; margin-right: 10px; }
+  .none { color: var(--ink-2); }
+  #events { margin-top: 16px; }
+  #events ol { max-height: 13em; overflow: auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><h1>Drop Day</h1><span id="link" role="status">connecting</span></header>
+<main id="sales"></main>
+<p id="empty" class="none">No sale is being watched. Start one with: task demo</p>
+<section id="events" class="card" hidden><h2>What was done to the shop</h2><ol></ol></section>
+
+<template id="card">
+  <article class="card">
+    <div class="top"><h2></h2><span class="clock"></span></div>
+    <div class="tiles stock"></div>
+    <ul class="violations"></ul>
+    <h3>Units over time</h3>
+    <div class="legend"><span><i style="background:var(--sold)"></i>Sold</span><span><i style="background:var(--reserved)"></i>Reserved</span></div>
+    <div class="plot"><canvas role="img" aria-label="Units sold and reserved over time; the current values are in the counters above"></canvas><div class="tip" hidden></div></div>
+    <h3>Live crowd</h3>
+    <p class="none nocrowd">No crowd data</p>
+    <div class="crowd"><div class="tiles people"></div><ol class="feed"></ol></div>
+  </article>
+</template>
+
+<script>
+"use strict";
+const cards = new Map();
+const number = new Intl.NumberFormat("en");
+const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function element(tag, text) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function tile(parent, label, alarm) {
+  const box = element("div"), value = element("b", "0");
+  box.className = "tile";
+  box.append(value, element("span", label));
+  parent.append(box);
+  return n => {
+    value.textContent = number.format(n);
+    if (alarm) { box.classList.toggle("bad", n > 0); box.classList.toggle("ok", n === 0); }
+  };
+}
+
+function newCard(name) {
+  const root = document.getElementById("card").content.firstElementChild.cloneNode(true);
+  const find = s => root.querySelector(s);
+  find("h2").textContent = name;
+  const stock = find(".stock"), people = find(".people");
+  const card = {
+    root, name, points: [], hover: null,
+    clock: find(".clock"), violations: find(".violations"), canvas: find("canvas"), tip: find(".tip"),
+    crowd: find(".crowd"), nocrowd: find(".nocrowd"), feed: find(".feed"),
+    sold: tile(stock, "Sold"), reserved: tile(stock, "Reserved"), available: tile(stock, "Available"),
+    oversold: tile(stock, "Oversold", true), twice: tile(stock, "Charged twice", true),
+    stuck: tile(stock, "Stuck orders", true), broken: tile(stock, "Violations", true),
+    active: tile(people, "Buyers here now"), rate: tile(people, "Requests per second"),
+    got: tile(people, "Got a unit"), retry: tile(people, "Told to retry"), out: tile(people, "Told sold out"),
+  };
+  card.canvas.addEventListener("pointermove", e => { card.hover = e.offsetX; draw(card); });
+  card.canvas.addEventListener("pointerleave", () => { card.hover = null; draw(card); });
+  document.getElementById("sales").append(root);
+  return card;
+}
+
+const said = { reserved: "reserved", already_have: "already has", sold_out: "was told: sold out", unavailable: "was told: nothing free right now",
+  busy: "was asked to come back", cancelled: "gave the unit back", paid: "paid", payment_failed: "had the payment declined" };
+
+function update(card, s) {
+  const r = s.report;
+  card.total = r.total_units;
+  const age = Math.round((new Date(r.at) - new Date(r.starts_at)) / 1000);
+  card.clock.textContent = age < 0 ? `opens in ${-age} s` : `open for ${age} s`;
+  card.sold(r.units.sold ?? 0); card.reserved(r.units.reserved ?? 0); card.available(r.units.available ?? 0);
+  card.oversold(r.oversold); card.twice(r.double_charged); card.stuck(r.stuck);
+  const violations = r.violations ?? [];
+  card.broken(violations.reduce((n, v) => n + v.count, 0));
+  card.violations.replaceChildren(...violations.slice(0, 3).map(v => element("li", `${v.invariant}, ${v.check}, ${number.format(v.count)} times. For example: ${v.samples?.[0] ?? ""}`)));
+  if (s.points) card.points.push(...s.points);
+  card.crowd.hidden = !s.crowd; card.nocrowd.hidden = !!s.crowd;
+  if (s.crowd) {
+    const c = s.crowd;
+    card.active(c.active); card.rate(c.per_second); card.got(c.got_unit); card.retry(c.told_retry); card.out(c.told_sold);
+    const key = JSON.stringify([c.got_unit, c.told_retry, c.told_sold, c.samples]);
+    if (key !== card.lastSamples) { // the page hears twice as often as the crowd speaks
+      card.lastSamples = key;
+      for (const e of c.samples ?? []) {
+        card.feed.prepend(element("li", `buyer ${e.user.replace(/^u0*/, "")} ${said[e.outcome] ?? e.outcome}${e.unit ? ` unit ${e.unit}` : ""}`));
+      }
+      while (card.feed.children.length > 12) card.feed.lastChild.remove();
+    }
+  }
+  draw(card);
+}
+
+function draw(card) {
+  const canvas = card.canvas, scale = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+  }
+  const g = canvas.getContext("2d");
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.font = '12px system-ui, "Segoe UI", sans-serif';
+  const left = 52, right = 14, top = 12, bottom = 22, points = card.points;
+  const last = Math.max(30, points.length ? points[points.length - 1][0] : 0), first = Math.min(0, points.length ? points[0][0] : 0);
+  const x = t => left + (t - first) / (last - first) * (w - left - right);
+  const y = n => h - bottom - n / (card.total || 1) * (h - top - bottom);
+  g.fillStyle = color("--ink-2"); g.lineWidth = 1;
+  for (let i = 0; i <= 2; i++) {
+    const n = Math.round((card.total || 0) * i / 2);
+    g.strokeStyle = color(i ? "--grid" : "--axis");
+    g.beginPath(); g.moveTo(left, y(n) + .5); g.lineTo(w - right, y(n) + .5); g.stroke();
+    g.textAlign = "right"; g.fillText(number.format(n), left - 8, y(n) + 4);
+  }
+  const step = [10, 15, 30, 60, 120, 300, 600, 1800].find(s => (last - first) / s <= 7) ?? 3600;
+  g.textAlign = "center";
+  for (let t = Math.ceil(first / step) * step; t <= last; t += step) g.fillText(`${t} s`, x(t), h - 5);
+  for (const [column, name] of [[1, "--sold"], [2, "--reserved"]]) {
+    g.strokeStyle = color(name); g.lineWidth = 2; g.lineJoin = "round";
+    g.beginPath();
+    points.forEach((p, i) => i ? g.lineTo(x(p[0]), y(p[column])) : g.moveTo(x(p[0]), y(p[column])));
+    g.stroke();
+  }
+  card.tip.hidden = card.hover === null || !points.length;
+  if (card.tip.hidden) return;
+  const near = points.reduce((a, b) => Math.abs(x(b[0]) - card.hover) < Math.abs(x(a[0]) - card.hover) ? b : a);
+  g.strokeStyle = color("--axis"); g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x(near[0]), top); g.lineTo(x(near[0]), h - bottom); g.stroke();
+  for (const [column, name] of [[1, "--sold"], [2, "--reserved"]]) {
+    g.beginPath(); g.arc(x(near[0]), y(near[column]), 5, 0, 7);
+    g.fillStyle = color(name); g.fill(); g.strokeStyle = color("--surface"); g.lineWidth = 2; g.stroke();
+  }
+  card.tip.textContent = `${Math.round(near[0])} s: ${number.format(near[1])} sold, ${number.format(near[2])} reserved`;
+  card.tip.style.left = Math.min(Math.max(0, x(near[0]) + 10), w - card.tip.offsetWidth) + "px";
+}
+
+let newest = 0;
+function showEvents(events) {
+  const box = document.getElementById("events"), list = box.querySelector("ol");
+  box.hidden = events.length === 0;
+  for (const e of events) {
+    if (e.n <= newest) continue;
+    newest = e.n;
+    const li = element("li"), at = new Date(e.at), when = element("time", at.toLocaleTimeString());
+    when.dateTime = at.toISOString();
+    li.append(when, e.text);
+    list.prepend(li);
+  }
+  while (list.children.length > 40) list.lastChild.remove();
+}
+
+const link = document.getElementById("link");
+const source = new EventSource("stream");
+source.onerror = () => { link.textContent = "connection lost, numbers are old"; link.className = "lost"; };
+source.onmessage = message => {
+  const data = JSON.parse(message.data);
+  link.textContent = "live"; link.className = "";
+  if (data.first) { // a new connection sends everything again
+    cards.forEach(c => c.root.remove()); cards.clear();
+    newest = 0; document.querySelector("#events ol").replaceChildren();
+  }
+  const names = Object.keys(data.sales).sort();
+  for (const name of names) {
+    if (!cards.has(name)) cards.set(name, newCard(name));
+    update(cards.get(name), data.sales[name]);
+  }
+  for (const [name, card] of cards) if (!names.includes(name)) { card.root.remove(); cards.delete(name); }
+  document.getElementById("empty").hidden = names.length > 0;
+  showEvents(data.events);
+};
+addEventListener("resize", () => cards.forEach(draw));
+</script>
+</body>
+</html>

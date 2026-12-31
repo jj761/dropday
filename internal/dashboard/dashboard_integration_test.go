@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -55,7 +56,7 @@ func TestWatchStreamsAndWritesTheTimeline(t *testing.T) {
 		t.Fatalf("watch: status %d", got)
 	}
 
-	reqCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	reqCtx, stop := context.WithTimeout(ctx, 15*time.Second)
 	defer stop()
 	req, _ := http.NewRequestWithContext(reqCtx, http.MethodGet, srv.URL+"/stream", nil)
 	resp, err := http.DefaultClient.Do(req)
@@ -63,12 +64,42 @@ func TestWatchStreamsAndWritesTheTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	seen := false
-	for lines := bufio.NewScanner(resp.Body); !seen && lines.Scan(); {
-		seen = strings.Contains(lines.Text(), `"invariant":"I1"`)
+	lines := bufio.NewScanner(resp.Body)
+	until := func(want ...string) {
+		t.Helper()
+		for lines.Scan() {
+			if !slices.ContainsFunc(want, func(w string) bool { return !strings.Contains(lines.Text(), w) }) {
+				return
+			}
+		}
+		t.Errorf("the stream never showed %v", want)
 	}
-	if !seen {
-		t.Error("the stream never showed the violation")
+	until(`"invariant":"I1"`, `"points":[[`, `"crowd":null`)
+	send := func(path, body string, want int) {
+		t.Helper()
+		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Errorf("%s %s: status %d, want %d", path, body, resp.StatusCode, want)
+		}
+	}
+	send("/crowd", `{"sale":"../x"}`, http.StatusBadRequest)
+	send("/events", `{"text":""}`, http.StatusBadRequest)
+	send("/crowd", `{"sale":"s","active":7,"samples":[{"user":"u1","outcome":"reserved","unit":3}]}`, http.StatusNoContent)
+	send("/events", `{"text":"killed shop-2"}`, http.StatusNoContent)
+	until(`"active":7`, `killed shop-2`)
+	// Old numbers must disappear, not stand still.
+	until(`"crowd":null`)
+	page, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = page.Body.Close()
+	if page.StatusCode != http.StatusOK || !strings.HasPrefix(page.Header.Get("Content-Type"), "text/html") {
+		t.Errorf("page: %d %s", page.StatusCode, page.Header.Get("Content-Type"))
 	}
 	raw, err := os.ReadFile(filepath.Join(runs, "run1", "audit_timeline.jsonl"))
 	if err != nil || !strings.Contains(string(raw), `"invariant":"I1"`) {
