@@ -140,7 +140,7 @@ services:
       timeout: 3s
       retries: 30
 
-  auditor:
+  auditor: &auditor
     image: dropday-auditor
     build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { BIN: auditor } }
     command: ["watch"]
@@ -157,6 +157,12 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Checks the order of a finished run. It gets its own container, because a long search needs memory.
+  checker:
+    <<: *auditor
+    profiles: ["tools"]
+    ports: []
 
   # Not started with the rest: bench runs it once per experiment.
   swarm: &swarm

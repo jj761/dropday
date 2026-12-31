@@ -242,15 +242,21 @@ type Verdict struct {
 	Linearizable bool    `json:"linearizable"`
 	Finished     bool    `json:"finished"` // false if the search took too long, which proves nothing
 	Seconds      float64 `json:"seconds"`
+	Method       string  `json:"method"` // "parts" or "full search", see parts.go
 }
 
 // Check searches for an order of the operations that explains every answer. If htmlFile is not empty,
-// a picture of the search is written there.
+// a picture is written there: of the unit or buyer that cannot be explained, or else of the busiest unit.
 func Check(ops []porcupine.Operation, units int, limit time.Duration, htmlFile string) (Verdict, error) {
 	started := time.Now()
-	m := model(units)
-	result, info := porcupine.CheckOperationsVerbose(m, ops, limit)
-	v := Verdict{Linearizable: result == porcupine.Ok, Finished: result != porcupine.Unknown, Seconds: time.Since(started).Seconds()}
+	result, p, info := checkParts(ops, units, limit/2)
+	m := p.model()
+	v := Verdict{Method: "parts"}
+	if result == porcupine.Unknown {
+		m, v.Method = model(units), "full search"
+		result, info = porcupine.CheckOperationsVerbose(m, ops, limit/2)
+	}
+	v.Linearizable, v.Finished, v.Seconds = result == porcupine.Ok, result != porcupine.Unknown, time.Since(started).Seconds()
 	if htmlFile == "" {
 		return v, nil
 	}

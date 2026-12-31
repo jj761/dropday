@@ -142,8 +142,12 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 // auditor runs a check. That it found violations is not an error here: the report says whether they
 // were expected.
 func auditor(ctx context.Context, args ...string) error {
+	return found(compose(ctx, append([]string{"exec", "-T", "auditor", "/app"}, args...)...))
+}
+
+// found treats exit code 3 as success: the auditor did its work and found violations.
+func found(err error) error {
 	var exit *exec.ExitError
-	err := compose(ctx, append([]string{"exec", "-T", "auditor", "/app"}, args...)...)
 	if errors.As(err, &exit) && exit.ExitCode() == 3 {
 		return nil
 	}
@@ -157,7 +161,7 @@ func (r *Runner) checkOrder(ctx context.Context, info report.Run, sale, name, di
 	if err := errors.Join(
 		r.call(ctx, "DELETE", auditorURL+"/watch/"+sale, nil, http.StatusNoContent),
 		writeEvents(filepath.Join(dir, "events.csv"), log),
-		auditor(ctx, "lin", "--sale", sale, "--dir", name),
+		found(compose(ctx, "run", "--rm", "-T", "checker", "lin", "--sale", sale, "--dir", name)),
 		r.deleteSale(ctx, sale), // or its long holds would keep the next experiment from settling
 	); err != nil {
 		return report.Result{}, dir, err

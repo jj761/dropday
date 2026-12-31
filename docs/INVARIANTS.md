@@ -42,6 +42,7 @@ I1 to I7 look at stored state. They cannot see an answer that was wrong only at 
 - Copies of one request count as one operation.
 - A request without an answer is settled from the database. If it took effect, that may have been at any later time.
 - "Nothing free right now" promises nothing and is not checked. "Sold out" is checked.
+- A search over all 200 units at once takes too long. So each unit and each buyer is checked alone first. If one of them cannot be explained, the whole history cannot be either. Otherwise the orders of the units are merged into one order of everything, which is replayed on the full model. If every answer fits, that order is the proof. Only if neither settles the matter does the full search run. A test compares this with the full search on thousands of random histories.
 
 ## Do the checks work?
 

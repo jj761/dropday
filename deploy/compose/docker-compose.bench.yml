@@ -10,6 +10,7 @@ services:
   haproxy: { cpus: 1.5, mem_limit: 256m }
   toxiproxy: { cpus: 1.5, mem_limit: 128m }
   auditor: { cpus: 0.5, mem_limit: 512m }
+  checker: { cpus: 3.0, mem_limit: 3g }
   swarm: { cpus: 3.0, mem_limit: 4g }
   prometheus: { cpus: 0.5, mem_limit: 512m }
   swarm-demo: { cpus: 1.5, mem_limit: 2g } # two of these run at once
