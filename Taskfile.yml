@@ -42,6 +42,10 @@ tasks:
     desc: Run the integration tests against the running Postgres and Redis (task up)
     cmds: [go test -tags integration ./...]
 
+  vuln:
+    desc: Look for known vulnerabilities in the code that is really used
+    cmds: [go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...]
+
   check:
     desc: Everything that must pass before a commit
     deps: [vet, lint, test]
