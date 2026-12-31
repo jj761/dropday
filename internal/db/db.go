@@ -22,7 +22,8 @@ const (
 	maxTxAttempts  = 4  // the first try plus three retries
 )
 
-// ErrBusy means no database connection became free in time, or too many requests were already waiting. The caller should ask the client to retry.
+// ErrBusy means no database connection became free in time, too many requests were already waiting, or
+// the database is out of reach. The caller should ask the client to retry.
 var ErrBusy = errors.New("database is busy")
 
 var txRetries = promauto.NewCounter(prometheus.CounterOpts{
@@ -120,7 +121,11 @@ func (d *DB) acquire(ctx context.Context) (*pgxpool.Conn, error) {
 		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 			return nil, ErrBusy
 		}
-		return nil, fmt.Errorf("acquire connection: %w", err)
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("acquire connection: %w", err)
+		}
+		// The database is restarting or out of reach. Trying again later is all that anyone can do.
+		return nil, fmt.Errorf("%w: %w", ErrBusy, err)
 	}
 	return conn, nil
 }
@@ -128,10 +133,15 @@ func (d *DB) acquire(ctx context.Context) (*pgxpool.Conn, error) {
 func isTransient(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return pgErr.Code == "40001" || pgErr.Code == "40P01" // serialization failure, deadlock
+		switch pgErr.Code {
+		case "40001", "40P01", // serialization failure, deadlock
+			"57P01", "57P02", "57P03": // the server is stopping, has crashed, or is starting
+			return true
+		}
+		return false
 	}
 	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) ||
-		errors.Is(err, io.ErrUnexpectedEOF)
+		errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF)
 }
 
 // IsUniqueViolation reports whether err is a duplicate key on the named constraint or index.
