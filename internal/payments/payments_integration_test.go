@@ -113,7 +113,9 @@ func TestRepeatedAndReorderedResults(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 30 {
 		wg.Go(func() {
-			if err := l.pay.Apply(ctx, order, payments.Intent{ID: intent, Status: payments.Succeeded, Seq: 5}); err != nil {
+			if err := patiently(func() error {
+				return l.pay.Apply(ctx, order, payments.Intent{ID: intent, Status: payments.Succeeded, Seq: 5})
+			}); err != nil {
 				t.Error(err)
 			}
 		})
@@ -140,7 +142,7 @@ func TestRepeatedAndReorderedResults(t *testing.T) {
 		IntentID: l.value(l.shop, `SELECT intent_id FROM payments WHERE order_id = $1`, other)}
 	for range 20 {
 		wg.Go(func() {
-			if err := l.pay.Receive(ctx, e); err != nil {
+			if err := patiently(func() error { return l.pay.Receive(ctx, e) }); err != nil {
 				t.Error(err)
 			}
 		})

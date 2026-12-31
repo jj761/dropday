@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"dropday/internal/api"
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/hints"
 	"dropday/internal/inventory"
@@ -50,6 +51,9 @@ func run(ctx context.Context, command string) error {
 	case "serve", "worker", "migrate":
 	default:
 		return errors.New(usage)
+	}
+	if err := bugs.Announce(); err != nil {
+		return err
 	}
 	conns := int64(8)
 	if s := os.Getenv("DD_DB_CONNS"); s != "" {
@@ -95,7 +99,7 @@ func serve(ctx context.Context, d *db.DB) error {
 }
 
 func paymentService(d *db.DB) *payments.Service {
-	return &payments.Service{DB: d, Provider: payments.NewClient(os.Getenv("DD_PAYFAKE_URL")), Inventory: inventoryOptions()}
+	return &payments.Service{DB: d, Provider: payments.NewClient(os.Getenv("DD_PAYFAKE_URL")), Inventory: inventoryOptions(), MailURL: os.Getenv("DD_MAIL_URL")}
 }
 
 func inventoryOptions() inventory.Options {
@@ -121,7 +125,7 @@ func work(ctx context.Context, d *db.DB) error {
 	withLag("expire_holds", time.Second, jobs.DueHolds, jobs.ExpireHolds(d, inventoryOptions()))
 	withLag("reconcile_payments", 2*time.Second, jobs.DuePayments, pay.Reconcile)
 	withLag("reconcile_refunds", 2*time.Second, jobs.DueRefunds, pay.ReconcileRefunds)
-	withLag("outbox", 200*time.Millisecond, jobs.DueMessages, outbox.Relay(d, pay.Senders(os.Getenv("DD_MAIL_URL"))))
+	withLag("outbox", 200*time.Millisecond, jobs.DueMessages, outbox.Relay(d, pay.Senders(pay.MailURL)))
 	start("refresh_hints", 250*time.Millisecond, jobs.RefreshHints(d, rdb))
 	start("delete_old_keys", time.Hour, jobs.DeleteOldKeys(d))
 

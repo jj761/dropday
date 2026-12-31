@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dropday/internal/auth"
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/hints"
 	"dropday/internal/idempotency"
@@ -209,6 +210,9 @@ type reserveRecorder struct {
 }
 
 func (rr *reserveRecorder) Before(ctx context.Context, tx pgx.Tx) error {
+	if bugs.Enabled(bugs.IdempotencyOff) {
+		return nil
+	}
 	return idempotency.Lookup(ctx, tx, rr.req)
 }
 
@@ -219,6 +223,9 @@ func (rr *reserveRecorder) After(ctx context.Context, tx pgx.Tx, res inventory.R
 		return err
 	}
 	rr.status, rr.body = status, raw
+	if bugs.Enabled(bugs.IdempotencyOff) {
+		return nil
+	}
 	return idempotency.Store(ctx, tx, rr.req, status, raw)
 }
 

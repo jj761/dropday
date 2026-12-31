@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/hints"
 	"dropday/internal/idempotency"
@@ -14,6 +15,7 @@ import (
 	"dropday/internal/orders"
 	"dropday/internal/sales"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
@@ -108,6 +110,9 @@ func measureLag(ctx context.Context, d *db.DB, name, due string) error {
 }
 
 func expireBatch(ctx context.Context, d *db.DB, opts inventory.Options) (int, error) {
+	if bugs.Enabled(bugs.SweeperNoLock) {
+		return expireWithoutLock(ctx, d)
+	}
 	n := 0
 	err := d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
 		expired, err := orders.ClaimExpired(ctx, tx, sweepBatch)
@@ -138,6 +143,28 @@ func expireBatch(ctx context.Context, d *db.DB, opts inventory.Options) (int, er
 		return 0, err // rolled back, so nothing was finished
 	}
 	return n, nil
+}
+
+// expireWithoutLock is a planted bug: a checkout that is just finishing keeps its order but loses the unit.
+func expireWithoutLock(ctx context.Context, d *db.DB) (int, error) {
+	n := 0
+	err := d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id FROM orders WHERE status = 'reserved' AND reserved_until < now() LIMIT $1`, sweepBatch)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		if err != nil {
+			return err
+		}
+		n = len(ids)
+		if _, err := tx.Exec(ctx, `UPDATE units SET status = 'available', order_id = NULL WHERE order_id = ANY($1)`, ids); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE orders SET status = 'expired', updated_at = now() WHERE id = ANY($1) AND status = 'reserved'`, ids)
+		return err
+	})
+	return n, err
 }
 
 // RefreshHints copies the stock counts to Redis.

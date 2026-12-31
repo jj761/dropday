@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -132,7 +133,31 @@ type reply struct {
 
 func (r reply) String() string { return strings.TrimSpace(fmt.Sprint(r.code, " ", r.Status, r.Error)) }
 
+// busyTries is how often a request is sent again when the shop is too busy, as it asks its clients to do.
+// The tests share one database, so on a loaded machine that is a normal answer.
+const busyTries = 50
+
 func (l *lab) call(user, method, path, key string) reply {
+	l.t.Helper()
+	r := l.callOnce(user, method, path, key)
+	for n := 0; n < busyTries && r.code == http.StatusServiceUnavailable && r.Error == "busy"; n++ {
+		time.Sleep(200 * time.Millisecond)
+		r = l.callOnce(user, method, path, key)
+	}
+	return r
+}
+
+// patiently does the same for calls that do not go through the API.
+func patiently(do func() error) error {
+	err := do()
+	for n := 0; n < busyTries && errors.Is(err, db.ErrBusy); n++ {
+		time.Sleep(200 * time.Millisecond)
+		err = do()
+	}
+	return err
+}
+
+func (l *lab) callOnce(user, method, path, key string) reply {
 	l.t.Helper()
 	req, err := http.NewRequest(method, l.url+path, nil)
 	if err != nil {

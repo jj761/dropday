@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/rand/v2"
 
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/orders"
 	"dropday/internal/sales"
@@ -44,6 +45,9 @@ func (u unitRows) claim(ctx context.Context, tx pgx.Tx, sale sales.Sale, userID 
 // claimFrom takes the first free unit from start onwards and links it to the order. Both changes are
 // one statement, because every trip to the database keeps a connection from the next buyer.
 func claimFrom(ctx context.Context, tx pgx.Tx, sale sales.Sale, order orders.Order, start int) (int, error) {
+	if bugs.Enabled(bugs.NoStatusCheck) {
+		return claimUnchecked(ctx, tx, sale, order, start)
+	}
 	var unit int
 	err := tx.QueryRow(ctx, `
 		WITH pick AS (
@@ -61,6 +65,22 @@ func claimFrom(ctx context.Context, tx pgx.Tx, sale sales.Sale, order orders.Ord
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errNothingClaimed
 	}
+	return unit, err
+}
+
+// claimUnchecked is a planted bug: between the look and the update, somebody else can take the unit.
+func claimUnchecked(ctx context.Context, tx pgx.Tx, sale sales.Sale, order orders.Order, start int) (int, error) {
+	var unit int
+	err := tx.QueryRow(ctx, `SELECT id FROM units WHERE sale_id = $1 AND status = 'available' AND id >= $2 ORDER BY id LIMIT 1`, sale.ID, start).Scan(&unit)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errNothingClaimed
+	}
+	if err != nil {
+		return 0, err
+	}
+	_, err = tx.Exec(ctx, `
+		WITH claimed AS (UPDATE units SET status = 'reserved', order_id = $3 WHERE sale_id = $1 AND id = $2 RETURNING id)
+		UPDATE orders SET unit_id = claimed.id FROM claimed WHERE orders.id = $3`, sale.ID, unit, order.ID)
 	return unit, err
 }
 

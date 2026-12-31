@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"time"
 
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/inventory"
 	"dropday/internal/orders"
@@ -40,6 +41,7 @@ type Service struct {
 	DB        *db.DB
 	Provider  *Client
 	Inventory inventory.Options
+	MailURL   string
 }
 
 func (s *Service) tx(ctx context.Context, fn func(pgx.Tx) error) error {
@@ -140,8 +142,11 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, inten
 	default:
 		return fmt.Errorf("unknown payment status %q", intent.Status)
 	}
-	if intent.Seq <= p.lastSeq {
+	if intent.Seq <= p.lastSeq && !bugs.Enabled(bugs.WebhookNoDedupe) {
 		return nil // old news
+	}
+	if bugs.Enabled(bugs.RefundSkip) && event == orders.PaymentSucceeded && !order.Status.Live() {
+		return nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE payments SET intent_id = $2, status = $3, last_event_seq = $4 WHERE order_id = $1`,
 		orderID, intent.ID, intent.Status, intent.Seq); err != nil {
@@ -156,6 +161,13 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, orderID uuid.UUID, inten
 		return err
 	}
 	results.WithLabelValues(intent.Status).Inc()
+	if bugs.Enabled(bugs.WebhookNoDedupe) && event == orders.PaymentSucceeded && order.Status == orders.Paid {
+		effects.SendEmail = true // the state machine would hide the missing check, so that is switched off too
+	}
+	if effects.SendEmail && bugs.Enabled(bugs.OutboxAfterCommit) {
+		s.mailAfterCommit(orderID)
+		return nil
+	}
 	if effects.SendEmail {
 		if err := outbox.Write(ctx, tx, outbox.OrderPaid, orderPaid{OrderID: orderID}); err != nil {
 			return err
@@ -250,7 +262,7 @@ func (s *Service) Receive(ctx context.Context, e Event) error {
 		tag, err := tx.Exec(ctx, `
 			INSERT INTO webhook_events (provider_event_id, intent_id, seq, type) VALUES ($1, $2, $3, $4)
 			ON CONFLICT DO NOTHING`, e.ID, e.IntentID, e.Seq, e.Type)
-		if err != nil || tag.RowsAffected() == 0 {
+		if err != nil || (tag.RowsAffected() == 0 && !bugs.Enabled(bugs.WebhookNoDedupe)) {
 			return err
 		}
 		if e.Type == refundSucceeded {

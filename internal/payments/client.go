@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"time"
 
+	"dropday/internal/bugs"
+
 	"github.com/google/uuid"
 )
 
@@ -60,8 +62,12 @@ func payKey(order uuid.UUID) string    { return "pay-" + order.String() }
 func refundKey(order uuid.UUID) string { return "refund-" + order.String() }
 
 func (c *Client) create(ctx context.Context, order uuid.UUID, amount int, currency string) (Intent, error) {
+	key := payKey(order)
+	if bugs.Enabled(bugs.RandomProviderKey) {
+		key = uuid.NewString()
+	}
 	var i Intent
-	err := c.call(ctx, http.MethodPost, "/v1/payment_intents", payKey(order),
+	err := c.call(ctx, http.MethodPost, "/v1/payment_intents", key,
 		map[string]any{"order_id": order, "amount": amount, "currency": currency}, &i)
 	return i, err
 }

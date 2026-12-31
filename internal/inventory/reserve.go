@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"dropday/internal/bugs"
 	"dropday/internal/db"
 	"dropday/internal/orders"
 	"dropday/internal/sales"
@@ -49,6 +50,9 @@ func Reserve(ctx context.Context, d *db.DB, s Strategy, sale sales.Sale, userID 
 				continue
 			}
 			return result, err
+
+		case errors.Is(err, errNothingClaimed) && bugs.Enabled(bugs.SoldOutOnSkip):
+			return recordOutcome(ctx, d, s, sale, SoldOut, rec)
 
 		case errors.Is(err, errNothingClaimed):
 			// SKIP LOCKED also skips a unit whose holder is about to roll back, so finding nothing does
