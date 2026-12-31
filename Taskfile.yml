@@ -73,7 +73,17 @@ tasks:
   bench:all:
     desc: Run every experiment one after the other, then promote the valid runs. Takes well over an hour
     cmds:
-      - for: [X1-naive, X1-single_row, X1-unit_rows, X2, X3, X4, X5-naive, X5-unit_rows, X6]
+      # The crowds are as large as one laptop can send on time. See docs/EXPERIMENTS.md.
+      - for:
+          - X1-naive --scale-users 0.03
+          - X1-single_row --scale-users 0.03
+          - X1-unit_rows --scale-users 0.03
+          - X2
+          - X3 --scale-users 0.03
+          - X4 --scale-users 0.3
+          - X5-naive
+          - X5-unit_rows
+          - X6
         cmd: go run ./cmd/bench {{.ITEM}}
         ignore_error: true # one bad run must not stop the others; report:final leaves it out
       - task: report:final
