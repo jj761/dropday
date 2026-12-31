@@ -18,10 +18,11 @@ import (
 	"dropday/internal/audit"
 	"dropday/internal/dashboard"
 	"dropday/internal/db"
+	"dropday/internal/lin"
 	"dropday/internal/service"
 )
 
-const usage = "usage: auditor watch | final --sale ID [--dir RUN] | healthcheck"
+const usage = "usage: auditor watch | final --sale ID [--dir RUN] | lin --sale ID --dir RUN | healthcheck"
 
 var errViolations = errors.New("invariants are broken")
 
@@ -55,13 +56,71 @@ func run(ctx context.Context, command string, args []string) error {
 	switch command {
 	case "watch":
 		w := audit.NewWatcher(d)
+		if dsn := os.Getenv("DD_LEDGER_PG"); dsn != "" {
+			if w.Ledger, err = db.Open(ctx, dsn, 2); err != nil {
+				return err
+			}
+			defer w.Ledger.Close()
+		}
 		go w.Run(ctx, time.Second)
 		return service.Listen(ctx, map[string]http.Handler{":8099": dashboard.Handler(w, os.Getenv("DD_RUNS_DIR"))})
 	case "final":
 		return final(ctx, d, args)
+	case "lin":
+		return checkOrder(ctx, d, args)
 	default:
 		return errors.New(usage)
 	}
+}
+
+// checkOrder looks for an order of the requests that explains every answer.
+func checkOrder(ctx context.Context, d *db.DB, args []string) error {
+	flags := flag.NewFlagSet("lin", flag.ContinueOnError)
+	sale := flags.String("sale", "", "sale to check")
+	dir := flags.String("dir", "", "run folder with history.jsonl, where lin.json and lin.html are written")
+	limit := flags.Duration("limit", 10*time.Minute, "give up after this long")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if !dashboard.ValidDir(*dir) {
+		return errors.New("--dir must be a plain folder name")
+	}
+	folder := filepath.Join(os.Getenv("DD_RUNS_DIR"), *dir)
+	f, err := os.Open(filepath.Join(folder, "history.jsonl")) // #nosec G703 G304 -- ValidDir only lets a plain folder name through
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	events, err := lin.ReadHistory(f)
+	if err != nil {
+		return err
+	}
+	facts, units, err := lin.ReadFacts(ctx, d, *sale)
+	if err != nil {
+		return err
+	}
+	ops, stats, err := lin.Convert(events, facts)
+	if err != nil {
+		return err
+	}
+	verdict, err := lin.Check(ops, units, *limit, filepath.Join(folder, "lin.html"))
+	if err != nil {
+		return err
+	}
+	verdict.Stats = stats
+	out, err := json.MarshalIndent(verdict, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	// #nosec G703 -- ValidDir only lets a plain folder name through
+	if err := os.WriteFile(filepath.Join(folder, "lin.json"), append(out, '\n'), 0o600); err != nil {
+		return err
+	}
+	if verdict.Finished && !verdict.Linearizable {
+		return errViolations
+	}
+	return nil
 }
 
 func final(ctx context.Context, d *db.DB, args []string) error {

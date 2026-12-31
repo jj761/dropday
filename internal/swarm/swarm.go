@@ -39,6 +39,7 @@ type Config struct {
 	AuthKey    []byte
 	OutDir     string
 	Habits     Habits
+	LiveURL    string // dashboard that shows the crowd, "" for none
 }
 
 // Summary is the result of a run.
@@ -134,7 +135,20 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 	s := Summary{Sale: cfg.Sale, Users: cfg.Users, Seed: cfg.Seed, StartsAt: info.StartsAt}
 	lag, delay := newHistogram(), newHistogram()
 	var writeErr error
+	var show *live
+	var showNow <-chan time.Time // stays silent without a dashboard
+	if cfg.LiveURL != "" {
+		liveCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		show = newLive(liveCtx, cfg.LiveURL)
+		ticker := time.NewTicker(liveEvery)
+		defer ticker.Stop()
+		showNow = ticker.C
+	}
 	take := func(e history.Event) {
+		if show != nil {
+			show.see(e)
+		}
 		if err := rec.add(e); err != nil && writeErr == nil {
 			writeErr = err
 		}
@@ -156,6 +170,8 @@ func Run(ctx context.Context, cfg Config) (Summary, error) {
 			var m runtime.MemStats
 			runtime.ReadMemStats(&m)
 			s.PeakMemoryMB = max(s.PeakMemoryMB, m.Sys>>20)
+		case <-showNow:
+			show.send(cfg.Sale, active.Load(), rec)
 		case <-done:
 			running = false
 		}

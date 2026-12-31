@@ -15,6 +15,7 @@ type Habits struct {
 	Abandon     float64 // chance of reserving and then doing nothing
 	Cancel      float64 // chance of reserving and then cancelling
 	DoublePay   float64 // chance of sending the same checkout twice at once
+	SecondTab   float64 // chance of asking for another unit while already holding one
 	TryAgain    float64 // chance of starting over after a declined payment
 
 	Patience             time.Duration // how long to keep trying for a unit
@@ -25,11 +26,33 @@ type Habits struct {
 	ThinkMin, ThinkMax   time.Duration // holding a unit before deciding
 	StatusEvery          time.Duration // looking whether the payment went through
 	StatusPatience       time.Duration // how long to keep looking; the shop decides long before
+
+	// Rounds, if set, replaces the usual visit. The buyer reserves and cancels over and over, up to this
+	// many times, and never pays. That gives the order checker much to look at with few buyers.
+	Rounds int
 }
+
+// Hurried returns the same habits with every human pause this many times shorter.
+func (h Habits) Hurried(times float64) Habits {
+	for _, d := range []*time.Duration{&h.Patience, &h.MaxWait, &h.ThinkMin, &h.ThinkMax, &h.StatusPatience} {
+		*d = time.Duration(float64(*d) / times)
+	}
+	return h
+}
+
+// CheckerHabits is the crowd whose history the order checker reads. Holds last seconds, not moments, so
+// that the units run out and replicas die while requests are on their way.
+var CheckerHabits = func() Habits {
+	h := DefaultHabits
+	h.Rounds, h.Cancel = 6, 0.4
+	h.ThinkMin, h.ThinkMax = 0, 6*time.Second
+	h.ResendMin, h.ResendMax = 100*time.Millisecond, 500*time.Millisecond
+	return h
+}()
 
 // DefaultHabits is the crowd used in the experiments.
 var DefaultHabits = Habits{
-	DoubleClick: 0.03, Abandon: 0.12, Cancel: 0.04, DoublePay: 0.02, TryAgain: 0.5,
+	DoubleClick: 0.03, Abandon: 0.12, Cancel: 0.04, DoublePay: 0.02, SecondTab: 0.01, TryAgain: 0.5,
 	Patience: 120 * time.Second, MaxWait: 8 * time.Second,
 	PollMin: time.Second, PollMax: 2 * time.Second,
 	ResendMin: 500 * time.Millisecond, ResendMax: 2 * time.Second, MaxResends: 6,
@@ -77,8 +100,15 @@ func (b *buyer) run(ctx context.Context) {
 	if !b.waitForOpening(ctx) {
 		return
 	}
+	if b.habits.Rounds > 0 {
+		b.reserveAndCancel(ctx)
+		return
+	}
 	for {
 		held, ok := b.getUnit(ctx)
+		if ok && b.rng.Float64() < b.habits.SecondTab {
+			b.reserve(ctx)
+		}
 		if !ok || !sleep(ctx, b.between(b.habits.ThinkMin, b.habits.ThinkMax)) {
 			return
 		}
@@ -91,6 +121,20 @@ func (b *buyer) run(ctx context.Context) {
 		}
 		if b.pay(ctx, held.OrderID) != history.PaymentFailed || b.rng.Float64() >= b.habits.TryAgain {
 			return
+		}
+	}
+}
+
+// reserveAndCancel asks for a unit again and again. Someone who has one gives it back now and then, or
+// asks once more and should hear that they already have it.
+func (b *buyer) reserveAndCancel(ctx context.Context) {
+	for range b.habits.Rounds {
+		a := b.reserve(ctx)
+		if !sleep(ctx, b.between(b.habits.ThinkMin, b.habits.ThinkMax)) {
+			return
+		}
+		if a.OrderID != "" && b.rng.Float64() < b.habits.Cancel {
+			b.cancel(ctx, a.OrderID)
 		}
 	}
 }
