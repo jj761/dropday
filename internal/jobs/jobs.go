@@ -3,7 +3,10 @@
 package jobs
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -86,15 +89,31 @@ func WithLag(d *db.DB, name, due string, job Job) Job {
 	}
 }
 
-// ExpireHolds ends every hold that has run out and puts the units back on sale.
+// ExpireHolds ends every hold that has run out and puts the units back on sale. An order that contradicts
+// the stock is reported and left alone, so that it cannot keep all the others from ending.
 func ExpireHolds(d *db.DB, opts inventory.Options) Job {
 	return func(ctx context.Context) (int, error) {
 		total := 0
+		broken := []uuid.UUID{} // not nil, which would be NULL in SQL
+		var firstBroken error
 		for {
-			n, err := expireBatch(ctx, d, opts)
-			total += n
-			if err != nil || n < sweepBatch {
+			claimed, bad, err := expireBatch(ctx, d, opts, broken, false)
+			if errors.Is(err, inventory.ErrBrokenInvariant) {
+				claimed, bad, err = expireBatch(ctx, d, opts, broken, true)
+			}
+			if err != nil {
 				return total, err
+			}
+			total += claimed - len(bad)
+			for id, why := range bad {
+				broken = append(broken, id)
+				firstBroken = cmp.Or(firstBroken, why)
+			}
+			if claimed < sweepBatch {
+				if firstBroken != nil {
+					return total, fmt.Errorf("%d holds cannot be ended, for example: %w", len(broken), firstBroken)
+				}
+				return total, nil
 			}
 		}
 	}
@@ -109,13 +128,16 @@ func measureLag(ctx context.Context, d *db.DB, name, due string) error {
 	})
 }
 
-func expireBatch(ctx context.Context, d *db.DB, opts inventory.Options) (int, error) {
+// expireBatch ends the holds of one batch in one transaction. With oneByOne, each order gets a savepoint, and
+// those that contradict the stock are returned instead of failing the batch. That takes more round trips.
+func expireBatch(ctx context.Context, d *db.DB, opts inventory.Options, except []uuid.UUID, oneByOne bool) (claimed int, bad map[uuid.UUID]error, err error) {
 	if bugs.Enabled(bugs.SweeperNoLock) {
-		return expireWithoutLock(ctx, d)
+		claimed, err = expireWithoutLock(ctx, d)
+		return claimed, nil, err
 	}
-	n := 0
-	err := d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
-		expired, err := orders.ClaimExpired(ctx, tx, sweepBatch)
+	err = d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
+		bad = map[uuid.UUID]error{}
+		expired, err := orders.ClaimExpired(ctx, tx, sweepBatch, except)
 		if err != nil {
 			return err
 		}
@@ -132,17 +154,26 @@ func expireBatch(ctx context.Context, d *db.DB, opts inventory.Options) (int, er
 			if err != nil {
 				return err
 			}
-			if _, _, err := inventory.Apply(ctx, tx, strategy, sale, o, orders.HoldExpired); err != nil {
+			expire := func(tx pgx.Tx) error {
+				_, _, err := inventory.Apply(ctx, tx, strategy, sale, o, orders.HoldExpired)
+				return err
+			}
+			if !oneByOne {
+				err = expire(tx)
+			} else if err = pgx.BeginFunc(ctx, tx, expire); errors.Is(err, inventory.ErrBrokenInvariant) {
+				bad[o.ID], err = err, nil
+			}
+			if err != nil {
 				return err
 			}
 		}
-		n = len(expired)
+		claimed = len(expired)
 		return nil
 	})
 	if err != nil {
-		return 0, err // rolled back, so nothing was finished
+		return 0, nil, err // rolled back, so nothing was finished
 	}
-	return n, nil
+	return claimed, bad, nil
 }
 
 // expireWithoutLock is a planted bug: a checkout that is just finishing keeps its order but loses the unit.

@@ -66,6 +66,9 @@ func (r *Runner) Prepare(ctx context.Context) error {
 	return compose(ctx, "up", "-d", "--wait", "--quiet-pull")
 }
 
+// saleName is the sale that an experiment creates.
+func saleName(experiment string) string { return strings.ToLower(experiment) }
+
 // Run carries out one experiment and returns its result and its folder.
 func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, error) {
 	var none report.Result
@@ -85,7 +88,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 		return none, dir, err
 	}
 
-	sale := strings.ToLower(spec.Name)
+	sale := saleName(spec.Name)
 	if err := r.createSale(ctx, sale, spec); err != nil {
 		return none, dir, err
 	}

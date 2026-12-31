@@ -81,11 +81,11 @@ func LockForUpdate(ctx context.Context, tx pgx.Tx, id uuid.UUID) (Order, error) 
 }
 
 // ClaimExpired locks up to limit orders whose hold has run out, skipping any that another worker
-// or a buyer is already handling.
-func ClaimExpired(ctx context.Context, tx pgx.Tx, limit int) ([]Order, error) {
+// or a buyer is already handling, and those in except.
+func ClaimExpired(ctx context.Context, tx pgx.Tx, limit int, except []uuid.UUID) ([]Order, error) {
 	rows, err := tx.Query(ctx, `SELECT `+columns+` FROM orders
-		WHERE status = 'reserved' AND reserved_until < now()
-		ORDER BY reserved_until LIMIT $1 FOR UPDATE SKIP LOCKED`, limit)
+		WHERE status = 'reserved' AND reserved_until < now() AND id <> ALL($2)
+		ORDER BY reserved_until LIMIT $1 FOR UPDATE SKIP LOCKED`, limit, except)
 	if err != nil {
 		return nil, err
 	}

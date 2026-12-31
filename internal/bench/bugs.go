@@ -39,6 +39,12 @@ func (r *Runner) RunBugs(ctx context.Context, spec Spec) (dir string, problems [
 		// Whatever happened, do not leave a broken shop behind.
 		err = errors.Join(err, useBug(context.WithoutCancel(ctx), noBug))
 	}()
+	// A series that was stopped halfway leaves a broken sale behind, whose orders would keep the jobs busy.
+	for _, bug := range spec.Bugs {
+		if err := r.deleteSale(ctx, saleName(spec.Name+"-"+bug.Name)); err != nil {
+			return dir, problems, err
+		}
+	}
 	var all []caught
 	for _, bug := range spec.Bugs {
 		started := time.Now()
@@ -116,7 +122,7 @@ func (r *Runner) bugInSale(ctx context.Context, spec Spec, bug Bug) (map[string]
 	spec.settle = r.settleBroken
 	res, _, err := r.Run(ctx, spec)
 	// Its orders may be stuck, and would then keep the next shop from settling.
-	err = errors.Join(err, r.deleteSale(ctx, strings.ToLower(spec.Name)))
+	err = errors.Join(err, r.deleteSale(ctx, saleName(spec.Name)))
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,7 @@ package jobs_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -80,6 +81,32 @@ func TestSeveralSweepersShareTheWork(t *testing.T) {
 				t.Errorf("after the sweep: %+v", r)
 			}
 		})
+	}
+}
+
+// Orders that contradict the stock come first in the queue here, and there are more of them than fit into one batch.
+func TestBrokenOrdersDoNotBlockTheOthers(t *testing.T) {
+	const units, broken = 620, 600
+	d := testdb.New(t)
+	fillSale(t, d, sales.UnitRows, units, time.Millisecond)
+	if _, err := d.Pool.Exec(ctx, `
+		WITH b AS (SELECT id FROM orders ORDER BY id LIMIT $1),
+		u AS (UPDATE units SET order_id = gen_random_uuid() WHERE order_id IN (SELECT id FROM b))
+		UPDATE orders SET reserved_until = reserved_until - interval '1 hour' WHERE id IN (SELECT id FROM b)`, broken); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	n, err := jobs.ExpireHolds(d, inventory.Options{})(ctx)
+	if n != units-broken || !errors.Is(err, inventory.ErrBrokenInvariant) {
+		t.Errorf("ended %d holds, err = %v; want %d and a report about the broken ones", n, err, units-broken)
+	}
+	var left, free int
+	if err := d.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM orders WHERE status = 'reserved'),
+		(SELECT count(*) FROM units WHERE status = 'available')`).Scan(&left, &free); err != nil {
+		t.Fatal(err)
+	}
+	if left != broken || free != units-broken {
+		t.Errorf("%d orders are left and %d units are free, want %d and %d", left, free, broken, units-broken)
 	}
 }
 

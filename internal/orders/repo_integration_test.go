@@ -45,7 +45,7 @@ func TestOrderStorage(t *testing.T) {
 
 	claim := func() (n int) {
 		if err := d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error {
-			expired, err := orders.ClaimExpired(ctx, tx, 10)
+			expired, err := orders.ClaimExpired(ctx, tx, 10, []uuid.UUID{})
 			n = len(expired)
 			for _, e := range expired {
 				if err := orders.SetStatus(ctx, tx, e.ID, orders.Expired); err != nil {
