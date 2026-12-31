@@ -82,3 +82,39 @@ func TestCreateRejectsBadInput(t *testing.T) {
 		}
 	}
 }
+
+// A broken shop never settles, so its sale is removed while a job is still at work on it.
+func TestDeleteWaitsForAJob(t *testing.T) {
+	d, ctx := testdb.New(t), context.Background()
+	if err := create(d, valid()); err != nil {
+		t.Fatal(err)
+	}
+	const order = "01900000-0000-7000-8000-000000000001"
+	if _, err := d.Pool.Exec(ctx, `INSERT INTO orders (id, sale_id, user_id, status, amount_cents, reserved_until)
+		VALUES ($1, 's1', 'ben', 'refund_pending', 100, now())`, order); err != nil {
+		t.Fatal(err)
+	}
+	job, err := d.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := job.Exec(ctx, `INSERT INTO refunds (order_id, provider_key, status) VALUES ($1, 'k', 'requested')`, order); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- d.WithTx(ctx, pgx.ReadCommitted, func(tx pgx.Tx) error { return sales.Delete(ctx, tx, "s1") })
+	}()
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := job.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Errorf("delete: %v", err)
+	}
+}

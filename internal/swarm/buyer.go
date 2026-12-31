@@ -57,7 +57,7 @@ var DefaultHabits = Habits{
 	PollMin: time.Second, PollMax: 2 * time.Second,
 	ResendMin: 500 * time.Millisecond, ResendMax: 2 * time.Second, MaxResends: 6,
 	ThinkMin: 3 * time.Second, ThinkMax: 60 * time.Second,
-	StatusEvery: 2 * time.Second, StatusPatience: 10 * time.Minute,
+	StatusEvery: 2 * time.Second, StatusPatience: 4 * time.Minute,
 }
 
 type buyer struct {

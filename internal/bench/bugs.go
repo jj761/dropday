@@ -18,7 +18,7 @@ import (
 // A shop with a bug may never settle, for example because it refuses the same webhook forever. The
 // audit then looks at whatever state it is in. The control run shows that a correct shop settles in time.
 const (
-	bugSettleLimit = 90 * time.Second
+	bugSettleLimit = 60 * time.Second
 	bugGrace       = 25 * time.Second // for the reconciler to hear about payments whose webhook was lost
 )
 

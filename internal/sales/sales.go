@@ -142,6 +142,10 @@ func MarkFinalSoldOut(ctx context.Context, tx pgx.Tx, id string) error {
 // Delete removes a sale and everything that belongs to it.
 func Delete(ctx context.Context, tx pgx.Tx, id string) error {
 	for _, sql := range []string{
+		// Background jobs may still be working on the sale. Every change to an order, and every new payment or
+		// refund for it, has to wait for these locks, and then finds nothing left to change.
+		`SELECT 1 FROM sales WHERE id = $1 FOR UPDATE`,
+		`SELECT 1 FROM orders WHERE sale_id = $1 ORDER BY id FOR UPDATE`,
 		`DELETE FROM idempotency_keys k USING orders o WHERE o.sale_id = $1 AND k.endpoint = 'POST /orders/' || o.id || '/checkout'`,
 		`DELETE FROM outbox m USING orders o WHERE o.sale_id = $1 AND m.payload->>'order_id' = o.id::text`,
 		`DELETE FROM webhook_events e USING payments p, orders o WHERE e.intent_id = p.intent_id AND p.order_id = o.id AND o.sale_id = $1`,
