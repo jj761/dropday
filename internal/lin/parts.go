@@ -51,6 +51,17 @@ func split(ops []porcupine.Operation, units int) (byUnit, byUser []part) {
 	return byUnit, byUser
 }
 
+// renumber gives the buyers of a part the numbers 0, 1, 2 and so on, since the picture has a row for each number.
+func (p part) renumber() {
+	rows := map[int]int{}
+	for i, o := range p.ops {
+		if _, ok := rows[o.ClientId]; !ok {
+			rows[o.ClientId] = len(rows)
+		}
+		p.ops[i].ClientId = rows[o.ClientId]
+	}
+}
+
 // model of one unit: the buyer who holds it, or 0. Model of one buyer: the unit they hold, or 0.
 func (p part) model() porcupine.Model {
 	full := model(0)
@@ -175,6 +186,7 @@ func checkParts(ops []porcupine.Operation, units int, limit time.Duration) (porc
 		allFound  = true
 	)
 	for _, p := range slices.Concat(byUnit, byUser) {
+		p.renumber()
 		result, info := porcupine.CheckOperationsVerbose(p.model(), p.ops, max(time.Until(deadline), time.Millisecond))
 		switch result {
 		case porcupine.Illegal:

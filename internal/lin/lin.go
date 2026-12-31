@@ -45,7 +45,7 @@ type Stats struct {
 	Operations int `json:"operations"` // that claim something and are therefore checked
 	NoClaim    int `json:"no_claim"`   // "nothing free right now" promises nothing
 	Resolved   int `json:"resolved"`   // had no answer, but the database shows that they happened
-	NoEffect   int `json:"no_effect"`  // had no answer, and the database shows that they did not happen
+	NoEffect   int `json:"no_effect"`  // had no firm answer, and the database shows that they did not happen
 }
 
 type opID struct{ kind, id string }

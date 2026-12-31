@@ -313,7 +313,7 @@ func BuildLin(dir string, run Run) (Result, error) {
 		fmt.Fprintf(&b, "- PROBLEM: %s\n", p)
 	}
 	fmt.Fprintf(&b, "\n| Requests | Count |\n|---|---|\n| Sent | %d |\n| Checked, with repeats counted once | %d |\n| Told \"nothing free right now\", which promises nothing | %d |\n"+
-		"| No answer, but the database shows that they happened | %d |\n| No answer, and they had no effect | %d |\n\nThe search took %.1f s. Commit %s%s.\n",
+		"| Never got a firm answer, but the database shows that they happened | %d |\n| Never got a firm answer (only a hint, \"busy\" or silence), and had no effect | %d |\n\nThe search took %.1f s. Commit %s%s.\n",
 		v.Requests, v.Operations, v.NoClaim, v.Resolved, v.NoEffect, v.Seconds, run.Commit, map[bool]string{true: " with uncommitted changes"}[run.Dirty])
 	raw, err := json.MarshalIndent(res, "", "  ")
 	if err != nil {
