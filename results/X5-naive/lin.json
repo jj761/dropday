@@ -1,0 +1,11 @@
+{
+  "requests": 78169,
+  "operations": 3470,
+  "no_claim": 0,
+  "resolved": 1,
+  "no_effect": 9566,
+  "linearizable": false,
+  "finished": true,
+  "seconds": 0.004487452,
+  "method": "parts"
+}

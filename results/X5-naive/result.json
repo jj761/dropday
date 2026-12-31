@@ -1,0 +1,91 @@
+{
+  "experiment": "X5-naive",
+  "strategy": "naive",
+  "units": 200,
+  "scale_users": 1,
+  "expect_oversold": false,
+  "expect_refunds": false,
+  "expect_every_path": false,
+  "expect_sold_out": false,
+  "expect_not_linearizable": true,
+  "database_retries": 0,
+  "commit": "643b95b",
+  "dirty": false,
+  "started_at": "2026-12-31T13:24:14.6117244Z",
+  "host": "windows/amd64, 12 CPUs",
+  "users": 2000,
+  "peak_oversold": 0,
+  "bad_samples": 0,
+  "samples": 0,
+  "worst": null,
+  "final_violations": 0,
+  "final": null,
+  "during": null,
+  "broken": null,
+  "checked": null,
+  "paid": 0,
+  "double_charged": 0,
+  "recovery": {
+    "expired_holds": 0,
+    "cancellations": 0,
+    "idempotent_replays": 0,
+    "already_have_answers": 0,
+    "busy_answers": 0,
+    "duplicate_webhooks_absorbed": 0,
+    "dropped_webhooks_recovered": 0,
+    "ambiguous_creates_resolved": 0,
+    "creates_that_never_happened": 0,
+    "deadline_cancels": 0,
+    "released_with_payment_unresolved": 0,
+    "refunds_issued": 0,
+    "duplicate_mails_absorbed": 0,
+    "outbox_retries": 0
+  },
+  "orders_created": 2154,
+  "seconds_to_sell_out": 0,
+  "reserves_per_second": 0,
+  "early_reserves_per_second": 0,
+  "reserve_latency": {
+    "p50_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "won_latency": {
+    "p50_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "busy_share": 0,
+  "unknown_share": 0,
+  "lag": {
+    "p50_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "send_delay": {
+    "p50_ms": 0,
+    "p99_ms": 0,
+    "max_ms": 0
+  },
+  "outcomes": {
+    "cancel:busy": 3925,
+    "cancel:cancelled": 649,
+    "cancel:unknown": 78,
+    "reserve:already_have": 670,
+    "reserve:busy": 70280,
+    "reserve:reserved": 2166,
+    "reserve:unknown": 401
+  },
+  "lin": {
+    "requests": 78169,
+    "operations": 3470,
+    "no_claim": 0,
+    "resolved": 1,
+    "no_effect": 9566,
+    "linearizable": false,
+    "finished": true,
+    "seconds": 0.004487452,
+    "method": "parts"
+  },
+  "problems": []
+}
