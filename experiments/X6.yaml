@@ -1,0 +1,38 @@
+# Turns on one planted bug after the other. Each must be noticed by a checker, and the control run
+# without a bug must stay clean.
+name: X6
+sale:
+  units: 500
+  strategy: unit_rows
+  price_cents: 1299900
+  reservation_ttl_seconds: 12
+  payment_window_seconds: 6
+swarm:
+  users: 3000
+  duration_seconds: 25
+  spike: 0.3
+  seed: 1
+  hurry: 5
+payfake:
+  processing_delay_ms: { min: 300, max: 3000 }
+  create_drop_after: 0.1
+  webhook_duplicate: 0.3
+  webhook_drop: 0.3
+  webhook_delay_ms: { min: 0, max: 3000 }
+actions:
+  # A slow network keeps transactions open longer, so that races have a chance to happen.
+  - { at_seconds: 1, for_seconds: 40, toxic: { proxy: postgres, type: latency, attributes: { latency: 30, jitter: 20 } } }
+bugs:
+  - { name: none }
+  - { name: no_skip_locked_check, caught_by: [I2] }
+  - { name: idempotency_off, caught_by: [I2, I3, I7] }
+  - { name: random_provider_key, caught_by: [I4] }
+  - { name: webhook_no_dedupe, caught_by: [I4, I6] }
+  - { name: sweeper_no_lock, caught_by: [I1, I2] }
+  - name: refund_skip
+    caught_by: [I4]
+    actions:
+      - { at_seconds: 10, payfake: { outage: true } }
+      - { at_seconds: 30, payfake: { outage: false } }
+  - { name: outbox_after_commit, caught_by: [I6] }
+  - { name: soldout_on_skip, caught_by: [I8], lin: X5-unit_rows }

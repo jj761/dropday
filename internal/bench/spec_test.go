@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"dropday/internal/bugs"
 )
 
 func TestFindLoadsTheRealExperiments(t *testing.T) {
@@ -48,9 +50,29 @@ func TestFindRejects(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "endless.yaml"), []byte(endless), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"", "nope", "../x", "typo", "endless"} {
+	nobug := "name: nobug\nsale: {units: 1}\nswarm: {users: 1, duration_seconds: 1}\nbugs: [{name: misspelled, caught_by: [I1]}]\n"
+	if err := os.WriteFile(filepath.Join(dir, "nobug.yaml"), []byte(nobug), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"", "nope", "../x", "typo", "endless", "nobug"} {
 		if _, err := Find(dir, name); err == nil {
 			t.Errorf("%q was accepted", name)
+		}
+	}
+}
+
+func TestX6CoversEveryBugAndHasAControl(t *testing.T) {
+	specs, err := Find("../../experiments", "X6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, b := range specs[0].Bugs {
+		seen[b.Name] = true
+	}
+	for _, name := range append([]string{noBug}, bugs.All...) {
+		if !seen[name] {
+			t.Errorf("X6 does not try %s", name)
 		}
 	}
 }

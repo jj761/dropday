@@ -1,0 +1,16 @@
+# How many reservations per second does each design manage when more and more buyers want one at once?
+name: X2
+kind: claims
+sale:
+  units: 10000
+  strategy: unit_rows # replaced by each variant
+  price_cents: 1299900
+  reservation_ttl_seconds: 3600
+  payment_window_seconds: 60
+claims:
+  workers: [8, 16, 32, 64, 128, 256]
+  seconds: 10
+  variants:
+    - { name: single_row, strategy: single_row }
+    - { name: "unit_rows, random start", strategy: unit_rows }
+    - { name: "unit_rows, everyone starts at unit 1", strategy: unit_rows, fixed_offset: true }

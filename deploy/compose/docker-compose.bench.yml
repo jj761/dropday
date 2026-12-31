@@ -7,8 +7,9 @@ services:
   payfake: { cpus: 0.5, mem_limit: 256m }
   mailsink: { cpus: 0.5, mem_limit: 256m }
   redis: { cpus: 0.5, mem_limit: 256m }
-  haproxy: { cpus: 0.75, mem_limit: 256m }
-  toxiproxy: { cpus: 0.5, mem_limit: 128m }
+  haproxy: { cpus: 1.5, mem_limit: 256m }
+  toxiproxy: { cpus: 1.5, mem_limit: 128m }
   auditor: { cpus: 0.5, mem_limit: 512m }
   swarm: { cpus: 3.0, mem_limit: 4g }
   prometheus: { cpus: 0.5, mem_limit: 512m }
+  swarm-demo: { cpus: 1.5, mem_limit: 2g } # two of these run at once

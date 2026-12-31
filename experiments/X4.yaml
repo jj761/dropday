@@ -23,4 +23,5 @@ actions:
   - { at_seconds: 140, payfake: { outage: false } }
 expect:
   oversold: false
+  sold_out: true
   refunds: true

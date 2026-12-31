@@ -16,6 +16,11 @@ var (
 	red   = color.RGBA{R: 0xd6, G: 0x27, B: 0x28, A: 0xff}
 )
 
+// palette is the fixed order of colors for lines that are told apart by name.
+var palette = []color.Color{
+	color.RGBA{R: 0x25, G: 0x7d, B: 0xe0, A: 0xff}, color.RGBA{R: 0xf4, G: 0x72, B: 0x30, A: 0xff}, color.RGBA{R: 0x00, G: 0xb8, B: 0x94, A: 0xff},
+}
+
 // drawUnits shows what happened to the units, second by second.
 func drawUnits(file string, r Result, timeline []audit.Report) error {
 	p := plot.New()

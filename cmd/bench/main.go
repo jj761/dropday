@@ -52,6 +52,27 @@ func run(ctx context.Context, args []string) error {
 		failed  bool
 	)
 	for _, spec := range specs {
+		if spec.Kind == bench.KindDemo {
+			return runner.Demo(ctx, spec)
+		}
+		if len(spec.Bugs) > 0 || spec.Kind == bench.KindClaims {
+			special := runner.RunBugs
+			if spec.Kind == bench.KindClaims {
+				special = runner.Claims
+			}
+			dir, problems, err := special(ctx, spec)
+			if err != nil {
+				return fmt.Errorf("%s: %w", spec.Name, err)
+			}
+			fmt.Println("results in", dir)
+			for _, p := range problems {
+				fmt.Println("PROBLEM:", p)
+			}
+			if len(problems) > 0 {
+				return errors.New("the experiment did not give a valid, expected result")
+			}
+			continue
+		}
 		res, dir, err := runner.Run(ctx, spec)
 		if err != nil {
 			return fmt.Errorf("%s: %w", spec.Name, err)

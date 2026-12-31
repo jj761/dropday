@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -35,6 +36,8 @@ type Toxic struct {
 	Type       string         `yaml:"type" json:"type"`
 	Attributes map[string]any `yaml:"attributes" json:"attributes"`
 }
+
+const killPatience = 30 * time.Second
 
 // What a moment does.
 const (
@@ -132,7 +135,9 @@ func schedule(actions []Action) ([]moment, error) {
 
 // chaos carries out a schedule and remembers what it broke.
 type chaos struct {
-	r    *Runner
+	r  *Runner
+	mu sync.Mutex // for everything below
+
 	rng  *rand.Rand
 	dead map[string][]string // service -> killed containers, oldest first
 	log  []happened
@@ -147,22 +152,33 @@ func (r *Runner) newChaos(seed uint64) *chaos {
 	return &chaos{r: r, rng: rand.New(rand.NewPCG(seed, 1)), dead: map[string][]string{}} // #nosec G404 -- runs must be repeatable
 }
 
+// run starts everything at its time. Docker can take seconds on a busy machine, and nothing else may
+// come late because of that.
 func (c *chaos) run(ctx context.Context, opens time.Time, plan []moment) error {
-	for _, m := range plan {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Until(opens.Add(time.Duration(m.at * float64(time.Second))))):
-		}
-		what, err := c.do(ctx, m)
-		if err != nil {
-			return fmt.Errorf("%s at %g s: %w", m, m.at, err)
-		}
-		c.log = append(c.log, happened{time.Since(opens).Seconds(), what})
-		step("at %5.1f s: %s", time.Since(opens).Seconds(), what)
-		c.r.tell(ctx, what)
+	errs := make([]error, len(plan))
+	var wg sync.WaitGroup
+	for i, m := range plan {
+		wg.Go(func() {
+			select {
+			case <-ctx.Done():
+				errs[i] = ctx.Err()
+				return
+			case <-time.After(time.Until(opens.Add(time.Duration(m.at * float64(time.Second))))):
+			}
+			what, err := c.do(ctx, m)
+			if err != nil {
+				errs[i] = fmt.Errorf("%s at %g s: %w", m, m.at, err)
+				return
+			}
+			c.mu.Lock()
+			c.log = append(c.log, happened{time.Since(opens).Seconds(), what})
+			c.mu.Unlock()
+			step("at %5.1f s: %s", time.Since(opens).Seconds(), what)
+			c.r.tell(ctx, what)
+		})
 	}
-	return nil
+	wg.Wait()
+	return errors.Join(errs...)
 }
 
 func (c *chaos) do(ctx context.Context, m moment) (string, error) {
@@ -177,15 +193,21 @@ func (c *chaos) do(ctx context.Context, m moment) (string, error) {
 		if len(running) == 0 {
 			return "", errors.New("no container is running")
 		}
+		c.mu.Lock()
 		victim := running[c.rng.IntN(len(running))]
-		c.dead[m.target] = append(c.dead[m.target], victim)
-		return "killed " + victim, docker(ctx, "kill", victim)
-	case doStart:
-		if len(c.dead[m.target]) == 0 {
-			return "", errors.New("no container was killed")
+		c.mu.Unlock()
+		if err := docker(ctx, "kill", victim); err != nil {
+			return "", err
 		}
-		first := c.dead[m.target][0]
-		c.dead[m.target] = c.dead[m.target][1:]
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.dead[m.target] = append(c.dead[m.target], victim)
+		return "killed " + victim, nil
+	case doStart:
+		first, err := c.oldestDead(ctx, m.target)
+		if err != nil {
+			return "", err
+		}
 		return "started " + first + " again", docker(ctx, "start", first)
 	case doRestart:
 		running, err := containers(ctx, m.target)
@@ -200,6 +222,25 @@ func (c *chaos) do(ctx context.Context, m moment) (string, error) {
 		return m.String(), c.r.call(ctx, "DELETE", toxiproxyURL+"/proxies/"+m.target+"/toxics/"+m.toxic.Type, nil, http.StatusNoContent)
 	}
 	return "", fmt.Errorf("unknown action %q", m.do)
+}
+
+// oldestDead takes a killed container of a service. The kill may still be going on.
+func (c *chaos) oldestDead(ctx context.Context, service string) (string, error) {
+	for deadline := time.Now().Add(killPatience); time.Now().Before(deadline); {
+		c.mu.Lock()
+		if names := c.dead[service]; len(names) > 0 {
+			c.dead[service] = names[1:]
+			c.mu.Unlock()
+			return names[0], nil
+		}
+		c.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return "", errors.New("no container was killed")
 }
 
 // repair undoes everything that the schedule may have left broken.

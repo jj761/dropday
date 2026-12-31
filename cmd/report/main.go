@@ -18,7 +18,11 @@ func main() {
 
 func run(args []string) error {
 	if len(args) >= 1 && args[0] == "final" {
-		return errors.New("final is not implemented yet")
+		said, err := report.Final("results/runs", "results", "README.md")
+		for _, line := range said {
+			fmt.Println(line)
+		}
+		return err
 	}
 	if len(args) < 2 || (args[0] != "run" && args[0] != "compare") {
 		return errors.New("usage: report run DIR, or report compare DIR [DIR]")

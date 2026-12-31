@@ -1,0 +1,20 @@
+# Buyers reserve and cancel over and over while replicas are killed. Afterwards the order checker looks for
+# an order of all requests that explains every answer.
+name: X5-naive
+kind: lin
+sale:
+  units: 200
+  strategy: naive
+  price_cents: 1299900
+  # No hold may run out, because the checker only knows what buyers asked for.
+  reservation_ttl_seconds: 3600
+  payment_window_seconds: 60
+swarm:
+  users: 2000
+  duration_seconds: 40
+  spike: 0.3
+  seed: 1
+actions:
+  - { at_seconds: 5, every_seconds: 5, until_seconds: 50, kill: shop, start_after_seconds: 3 }
+expect:
+  not_linearizable: true

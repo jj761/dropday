@@ -13,3 +13,4 @@ swarm:
   seed: 1
 expect:
   oversold: false
+  sold_out: true

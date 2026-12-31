@@ -102,7 +102,7 @@ func TestProblemsAreReported(t *testing.T) {
 		want     string
 	}{
 		"late crowd":          {Run{}, late, []audit.Report{soldOut}, goodFinal, "started late"},
-		"stock left":          {Run{}, goodSummary, []audit.Report{never}, goodFinal, "never took every unit"},
+		"stock left":          {Run{ExpectSoldOut: true}, goodSummary, []audit.Report{never}, goodFinal, "never took every unit"},
 		"oversold":            {Run{}, goodSummary, []audit.Report{sample(2, 0, 3)}, goodFinal, "1 of 1 audits"},
 		"final violation":     {Run{}, goodSummary, []audit.Report{soldOut}, final(func(r *audit.Report) { r.Violations = []audit.Violation{{Count: 2}} }), "final audit found 2"},
 		"naive did not break": {Run{ExpectOversold: true}, goodSummary, []audit.Report{soldOut}, goodFinal, "expected overselling"},

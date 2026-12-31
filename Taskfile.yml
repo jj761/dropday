@@ -66,6 +66,14 @@ tasks:
     desc: 'Run one experiment, e.g. task bench -- X3'
     cmds: ['go run ./cmd/bench {{.CLI_ARGS}}']
 
+  bench:all:
+    desc: Run every experiment one after the other, then promote the valid runs. Takes well over an hour
+    cmds:
+      - for: [X1-naive, X1-single_row, X1-unit_rows, X2, X3, X4, X5-naive, X5-unit_rows, X6]
+        cmd: go run ./cmd/bench {{.ITEM}}
+        ignore_error: true # one bad run must not stop the others; report:final leaves it out
+      - task: report:final
+
   compare:
     desc: 'Compare finished runs, e.g. task compare -- results/runs/A results/runs/B'
     cmds: ['go run ./cmd/report compare {{.CLI_ARGS}}']

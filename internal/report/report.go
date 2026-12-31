@@ -9,23 +9,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"dropday/internal/audit"
+	"dropday/internal/lin"
 	"dropday/internal/swarm"
 )
 
 // Run is what bench knows about a run.
 type Run struct {
-	Experiment      string  `json:"experiment"`
-	Strategy        string  `json:"strategy"`
-	Units           int     `json:"units"`
-	ScaleUsers      float64 `json:"scale_users"`
-	ExpectOversold  bool    `json:"expect_oversold"`
-	ExpectRefunds   bool    `json:"expect_refunds"`
-	ExpectEveryPath bool    `json:"expect_every_path"`
+	Experiment            string  `json:"experiment"`
+	Strategy              string  `json:"strategy"`
+	Units                 int     `json:"units"`
+	ScaleUsers            float64 `json:"scale_users"`
+	ExpectOversold        bool    `json:"expect_oversold"`
+	ExpectRefunds         bool    `json:"expect_refunds"`
+	ExpectEveryPath       bool    `json:"expect_every_path"`
+	ExpectSoldOut         bool    `json:"expect_sold_out"` // of the slower strategies this is a result, not a condition
+	ExpectNotLinearizable bool    `json:"expect_not_linearizable"`
 	// BusiestCPU is the share of its CPU limit that each service used during its busiest half minute.
 	BusiestCPU      map[string]float64 `json:"busiest_cpu,omitempty"`
 	OutOfMemory     []string           `json:"out_of_memory,omitempty"`
@@ -39,29 +43,32 @@ type Run struct {
 // Result is the outcome of one run.
 type Result struct {
 	Run
-	Users             int            `json:"users"`
-	PeakOversold      int            `json:"peak_oversold"`
-	BadSamples        int            `json:"bad_samples"` // audits that found any violation
-	Samples           int            `json:"samples"`
-	Worst             []string       `json:"worst"` // examples from the worst audit
-	FinalViolations   int            `json:"final_violations"`
-	Broken            []string       `json:"broken"`  // the violations of the final audit, with one example each
-	Checked           []string       `json:"checked"` // invariants the final audit looked at
-	Paid              int            `json:"paid"`
-	DoubleCharged     int            `json:"double_charged"`
-	Recovery          audit.Coverage `json:"recovery"`
-	OrdersCreated     int            `json:"orders_created"`
-	SecondsToSellOut  float64        `json:"seconds_to_sell_out"`       // until no unit was free, 0 if never
-	ReservesPerSecond float64        `json:"reserves_per_second"`       // until then
-	EarlyReservesRate float64        `json:"early_reserves_per_second"` // in the first earlySeconds
-	ReserveLatency    swarm.Latency  `json:"reserve_latency"`
-	WonLatency        swarm.Latency  `json:"won_latency"`
-	BusyShare         float64        `json:"busy_share"` // of all reserve requests
-	UnknownShare      float64        `json:"unknown_share"`
-	Lag               swarm.Latency  `json:"lag"`
-	SendDelay         swarm.Latency  `json:"send_delay"`
-	Outcomes          map[string]int `json:"outcomes"`
-	Problems          []string       `json:"problems"` // empty means the run is valid and passed
+	Users             int               `json:"users"`
+	PeakOversold      int               `json:"peak_oversold"`
+	BadSamples        int               `json:"bad_samples"` // audits that found any violation
+	Samples           int               `json:"samples"`
+	Worst             []string          `json:"worst"` // examples from the worst audit
+	FinalViolations   int               `json:"final_violations"`
+	Final             []audit.Violation `json:"final"`   // what the final audit found
+	During            []audit.Violation `json:"during"`  // the first violation of each kind during the sale
+	Broken            []string          `json:"broken"`  // the violations of the final audit, with one example each
+	Checked           []string          `json:"checked"` // invariants the final audit looked at
+	Paid              int               `json:"paid"`
+	DoubleCharged     int               `json:"double_charged"`
+	Recovery          audit.Coverage    `json:"recovery"`
+	OrdersCreated     int               `json:"orders_created"`
+	SecondsToSellOut  float64           `json:"seconds_to_sell_out"`       // until no unit was free, 0 if never
+	ReservesPerSecond float64           `json:"reserves_per_second"`       // until then
+	EarlyReservesRate float64           `json:"early_reserves_per_second"` // in the first earlySeconds
+	ReserveLatency    swarm.Latency     `json:"reserve_latency"`
+	WonLatency        swarm.Latency     `json:"won_latency"`
+	BusyShare         float64           `json:"busy_share"` // of all reserve requests
+	UnknownShare      float64           `json:"unknown_share"`
+	Lag               swarm.Latency     `json:"lag"`
+	SendDelay         swarm.Latency     `json:"send_delay"`
+	Outcomes          map[string]int    `json:"outcomes"`
+	Lin               *lin.Verdict      `json:"lin,omitempty"`
+	Problems          []string          `json:"problems"` // empty means the run is valid and passed
 }
 
 // tools carry the crowd to the shop. If one of them is the bottleneck, the run measures the tool.
@@ -113,6 +120,11 @@ func (r *Result) compute(s swarm.Summary, timeline []audit.Report, final audit.R
 		if len(a.Violations) > 0 {
 			r.BadSamples++
 		}
+		for _, v := range a.Violations {
+			if !slices.ContainsFunc(r.During, func(old audit.Violation) bool { return old.Invariant == v.Invariant && old.Check == v.Check }) {
+				r.During = append(r.During, v)
+			}
+		}
 		if a.Oversold > r.PeakOversold {
 			r.PeakOversold = a.Oversold
 			r.Worst = a.Violations[0].Samples
@@ -121,6 +133,7 @@ func (r *Result) compute(s swarm.Summary, timeline []audit.Report, final audit.R
 			r.SecondsToSellOut = a.At.Sub(a.StartsAt).Seconds()
 		}
 	}
+	r.Final = final.Violations
 	for _, v := range final.Violations {
 		r.FinalViolations += v.Count
 		r.Broken = append(r.Broken, fmt.Sprintf("%s, %s, %d times: %s", v.Invariant, v.Check, v.Count, strings.Join(v.Samples[:min(1, len(v.Samples))], "")))
@@ -174,7 +187,7 @@ func (r *Result) judge(s swarm.Summary, reserves int) {
 	if r.Samples == 0 || reserves == 0 {
 		bad("invalid run: nothing was measured")
 	}
-	if r.SecondsToSellOut == 0 {
+	if r.ExpectSoldOut && r.SecondsToSellOut == 0 {
 		bad("the crowd never took every unit")
 	}
 	if r.ExpectOversold {
@@ -271,6 +284,47 @@ func Table(results []Result) string {
 	return b.String()
 }
 
+// BuildLin writes the report of an order-checker run.
+func BuildLin(dir string, run Run) (Result, error) {
+	res := Result{Run: run, Problems: []string{}, Lin: &lin.Verdict{}}
+	var s swarm.Summary
+	if err := errors.Join(readJSON(dir, "lin.json", res.Lin), readJSON(dir, "summary.json", &s)); err != nil {
+		return res, err
+	}
+	res.Users, res.OrdersCreated, res.Outcomes = s.Users, s.OrdersCreated, s.Outcomes
+	v := res.Lin
+	verdict := "**linearizable**: one order of all requests explains every answer"
+	switch {
+	case !v.Finished:
+		verdict = "unknown: the search took too long"
+		res.Problems = append(res.Problems, "the order check did not finish, so it says nothing")
+	case !v.Linearizable:
+		verdict = "**not linearizable**: no order of the requests explains the answers (see lin.html)"
+	}
+	if v.Finished && v.Linearizable == run.ExpectNotLinearizable {
+		res.Problems = append(res.Problems, fmt.Sprintf("linearizable = %v was not expected", v.Linearizable))
+	}
+	if s.OrdersCreated == 0 {
+		res.Problems = append(res.Problems, "nobody got a unit, so there was nothing to check")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n%s, %d buyers, %d units: %s.\n\n", run.Experiment, run.Strategy, res.Users, run.Units, verdict)
+	for _, p := range res.Problems {
+		fmt.Fprintf(&b, "- PROBLEM: %s\n", p)
+	}
+	fmt.Fprintf(&b, "\n| Requests | Count |\n|---|---|\n| Sent | %d |\n| Checked, with repeats counted once | %d |\n| Told \"nothing free right now\", which promises nothing | %d |\n"+
+		"| No answer, but the database shows that they happened | %d |\n| No answer, and they had no effect | %d |\n\nThe search took %.1f s. Commit %s%s.\n",
+		v.Requests, v.Operations, v.NoClaim, v.Resolved, v.NoEffect, v.Seconds, run.Commit, map[bool]string{true: " with uncommitted changes"}[run.Dirty])
+	raw, err := json.MarshalIndent(res, "", "  ")
+	if err != nil {
+		return res, err
+	}
+	return res, errors.Join(
+		os.WriteFile(filepath.Join(dir, "result.json"), append(raw, '\n'), 0o600),
+		os.WriteFile(filepath.Join(dir, "report.md"), []byte(b.String()), 0o600),
+	)
+}
+
 // Load reads the result.json of a finished run.
 func Load(dir string) (Result, error) {
 	var r Result
@@ -286,6 +340,19 @@ func readJSON(dir, name string, into any) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
+}
+
+// Oversold reads the audits of a run: the most units sold more than once, and how many audits found any
+// violation at all.
+func Oversold(dir string) (peak, bad, audits int, err error) {
+	timeline, err := readTimeline(dir)
+	for _, a := range timeline {
+		peak = max(peak, a.Oversold)
+		if len(a.Violations) > 0 {
+			bad++
+		}
+	}
+	return peak, bad, len(timeline), err
 }
 
 func readTimeline(dir string) ([]audit.Report, error) {
