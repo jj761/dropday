@@ -1,0 +1,40 @@
+# Everything goes wrong at once: replicas and workers die, the database slows down and restarts, Redis
+# restarts, and the payment provider loses answers and goes silent. No invariant may break.
+name: X3
+sale:
+  units: 10000
+  strategy: unit_rows
+  price_cents: 1299900
+  # The first payment deadlines, at about +60 s, fall into the provider's outage.
+  reservation_ttl_seconds: 50
+  payment_window_seconds: 10
+swarm:
+  users: 500000
+  duration_seconds: 60
+  spike: 0.3
+  seed: 1
+payfake:
+  # Slow enough that some payments are still undecided at their deadline and have to be cancelled.
+  processing_delay_ms: { min: 300, max: 15000 }
+  create_drop_after: 0.05
+  create_drop_before: 0.05
+  error_5xx: 0.05
+  webhook_duplicate: 0.3
+  webhook_drop: 0.1
+  webhook_delay_ms: { min: 0, max: 20000 }
+mail:
+  error_5xx: 0.05
+  lose_answer: 0.05
+actions:
+  - { at_seconds: 10, every_seconds: 10, until_seconds: 120, kill: shop, start_after_seconds: 5 }
+  - { at_seconds: 15, kill: worker, start_after_seconds: 5 }
+  - { at_seconds: 40, kill: worker, start_after_seconds: 5 }
+  - { at_seconds: 20, for_seconds: 20, toxic: { proxy: postgres, type: latency, attributes: { latency: 100, jitter: 50 } } }
+  - { at_seconds: 30, restart: redis }
+  - { at_seconds: 45, payfake: { outage: true } }
+  - { at_seconds: 75, payfake: { outage: false } }
+  - { at_seconds: 90, restart: postgres }
+expect:
+  oversold: false
+  refunds: true
+  every_path: true

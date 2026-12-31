@@ -21,13 +21,15 @@ import (
 )
 
 const (
-	adminURL    = "http://127.0.0.1:8405"
-	auditorURL  = "http://127.0.0.1:8099"
-	payfakeURL  = "http://127.0.0.1:9190"
-	mailURL     = "http://127.0.0.1:9191"
-	runsDir     = "results/runs"
-	leadSeconds = 20 // from creating the sale to its opening, so the crowd can get ready
-	settleLimit = 15 * time.Minute
+	adminURL      = "http://127.0.0.1:8405"
+	auditorURL    = "http://127.0.0.1:8099"
+	payfakeURL    = "http://127.0.0.1:9190"
+	mailURL       = "http://127.0.0.1:9191"
+	toxiproxyURL  = "http://127.0.0.1:8474"
+	prometheusURL = "http://127.0.0.1:9090"
+	runsDir       = "results/runs"
+	leadSeconds   = 20 // from creating the sale to its opening, so the crowd can get ready
+	settleLimit   = 15 * time.Minute
 )
 
 // Options change how experiments run.
@@ -69,7 +71,7 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 	}
 	info := report.Run{
 		Experiment: spec.Name, Strategy: spec.Sale.Strategy, Units: spec.Sale.Units, ScaleUsers: r.opts.ScaleUsers,
-		ExpectOversold: spec.Expect.Oversold, ExpectRefunds: spec.Expect.Refunds, StartedAt: started,
+		ExpectOversold: spec.Expect.Oversold, ExpectRefunds: spec.Expect.Refunds, ExpectEveryPath: spec.Expect.EveryPath, StartedAt: started,
 		Commit: git(ctx, "rev-parse", "--short", "HEAD"), Dirty: git(ctx, "status", "--porcelain") != "",
 		Host: fmt.Sprintf("%s/%s, %d CPUs", runtime.GOOS, runtime.GOARCH, runtime.NumCPU()),
 	}
@@ -87,16 +89,26 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 	}
 	users := max(1, int(float64(spec.Swarm.Users)*r.opts.ScaleUsers))
 	step("%s: %d buyers for %d units", spec.Name, users, spec.Sale.Units)
-	actions := make(chan error, 1)
-	go func() { actions <- r.act(ctx, opens, spec.Actions) }()
+	plan, err := schedule(spec.Actions)
+	if err != nil {
+		return none, dir, err
+	}
+	trouble, broken := r.newChaos(spec.Swarm.Seed), make(chan error, 1)
+	go func() { broken <- trouble.run(ctx, opens, plan) }()
+	sampling, stopSampling := context.WithCancel(ctx)
+	defer stopSampling()
+	samples := make(chan []usage, 1)
+	go func() { samples <- sampleUsage(sampling, opens) }()
 	if err := compose(ctx, "run", "--rm", "-T", "swarm", "sale", "--sale", sale, "--users", strconv.Itoa(users),
 		"--duration", strconv.Itoa(spec.Swarm.DurationSeconds)+"s", "--spike", fmt.Sprint(spec.Swarm.Spike),
 		"--seed", strconv.FormatUint(spec.Swarm.Seed, 10), "--out", "/runs/"+name); err != nil {
 		return none, dir, err
 	}
-	if err := <-actions; err != nil {
+	if err := errors.Join(<-broken, trouble.repair(ctx)); err != nil {
 		return none, dir, err
 	}
+	stopSampling()
+	used := <-samples
 	step("waiting for every hold, payment and refund to end")
 	if err := r.settle(ctx); err != nil {
 		return none, dir, err
@@ -106,12 +118,38 @@ func (r *Runner) Run(ctx context.Context, spec Spec) (report.Result, string, err
 	}
 	// Exit code 3 means that the audit found violations. The report says whether those were expected.
 	var exit *exec.ExitError
-	err := compose(ctx, "exec", "-T", "auditor", "/app", "final", "--sale", sale, "--dir", name)
+	err = compose(ctx, "exec", "-T", "auditor", "/app", "final", "--sale", sale, "--dir", name)
 	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 3) {
+		return none, dir, err
+	}
+	if err := r.addMeasurements(ctx, &info, dir, opens, used, trouble.log); err != nil {
 		return none, dir, err
 	}
 	res, err := report.Build(dir)
 	return res, dir, err
+}
+
+// addMeasurements stores what the containers used and what Prometheus saw, and adds the part that
+// decides whether the run is valid to run.json.
+func (r *Runner) addMeasurements(ctx context.Context, info *report.Run, dir string, opens time.Time, used []usage, log []happened) error {
+	limits, err := cpuLimits(benchCompose)
+	if err != nil {
+		return err
+	}
+	from, to := opens.Add(-leadSeconds*time.Second), time.Now()
+	info.BusiestCPU = busiest(used, limits)
+	if info.OutOfMemory, err = outOfMemory(ctx); err != nil {
+		return err
+	}
+	if info.DatabaseRetries, err = r.databaseRetries(ctx, from, to); err != nil {
+		return err
+	}
+	return errors.Join(
+		r.exportSeries(ctx, dir, from, to),
+		writeUsage(filepath.Join(dir, "docker_stats.csv"), used),
+		writeEvents(filepath.Join(dir, "events.csv"), log),
+		writeJSON(filepath.Join(dir, "run.json"), info),
+	)
 }
 
 // createSale replaces any earlier sale of the same name and tidies the tables, so that every run
@@ -133,6 +171,11 @@ func (r *Runner) createSale(ctx context.Context, sale string, spec Spec) error {
 			return err
 		}
 	}
+	if len(spec.Mail) > 0 {
+		if err := r.call(ctx, "POST", mailURL+"/admin/faults", spec.Mail, http.StatusOK); err != nil {
+			return err
+		}
+	}
 	return r.call(ctx, "POST", adminURL+"/admin/sales", map[string]any{
 		"id": sale, "name": "Northfield Runner '26", "total_units": spec.Sale.Units, "price_cents": spec.Sale.PriceCents,
 		"strategy": spec.Sale.Strategy, "starts_in_seconds": leadSeconds,
@@ -140,27 +183,11 @@ func (r *Runner) createSale(ctx context.Context, sale string, spec Spec) error {
 	}, http.StatusCreated)
 }
 
-// act carries out the planned actions, each at its time after the opening.
-func (r *Runner) act(ctx context.Context, opens time.Time, actions []Action) error {
-	for _, a := range actions {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Until(opens.Add(time.Duration(a.AtSeconds * float64(time.Second))))):
-		}
-		step("at %g s: payfake %v", a.AtSeconds, a.Payfake)
-		if err := r.call(ctx, "PATCH", payfakeURL+"/admin/faults", a.Payfake, http.StatusOK); err != nil {
-			return fmt.Errorf("action at %g s: %w", a.AtSeconds, err)
-		}
-	}
-	return nil
-}
-
-// settle lifts every fault and waits until nothing is left to do anywhere.
+// settle waits until nothing is left to do anywhere.
 func (r *Runner) settle(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, settleLimit)
 	defer cancel()
-	if err := r.call(ctx, "POST", payfakeURL+"/admin/faults", map[string]any{}, http.StatusOK); err != nil {
+	if err := r.call(ctx, "POST", mailURL+"/admin/faults", map[string]any{}, http.StatusOK); err != nil {
 		return err
 	}
 	for {
@@ -170,15 +197,14 @@ func (r *Runner) settle(ctx context.Context) error {
 				PendingWebhooks int `json:"pending_webhooks"`
 			}
 		)
-		if err := errors.Join(r.get(ctx, adminURL+"/admin/backlog", &shop), r.get(ctx, payfakeURL+"/admin/stats", &provider)); err != nil {
-			return err
-		}
-		if shop["open_orders"]+shop["open_payments"]+shop["outbox"]+provider.PendingWebhooks == 0 {
+		// A replica that has just been started may not answer yet, so an error only means "ask again".
+		err := errors.Join(r.get(ctx, adminURL+"/admin/backlog", &shop), r.get(ctx, payfakeURL+"/admin/stats", &provider))
+		if err == nil && shop["open_orders"]+shop["open_payments"]+shop["outbox"]+provider.PendingWebhooks == 0 {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the sale did not settle: %v, %d webhooks waiting: %w", shop, provider.PendingWebhooks, ctx.Err())
+			return fmt.Errorf("the sale did not settle: %v, %d webhooks waiting: %w", shop, provider.PendingWebhooks, errors.Join(err, ctx.Err()))
 		case <-time.After(2 * time.Second):
 		}
 	}

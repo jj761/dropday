@@ -4,9 +4,10 @@ x-shop: &shop
   image: dropday-shop
   build: { context: ../.., dockerfile: deploy/docker/Dockerfile, args: { BIN: shop } }
   environment:
-    DD_PG: postgres://dd:dd@postgres:5432/shop
-    DD_REDIS: redis:6379
-    DD_PAYFAKE_URL: http://payfake:8090
+    # Through Toxiproxy, so that experiments can disturb these connections.
+    DD_PG: postgres://dd:dd@toxiproxy:15432/shop
+    DD_REDIS: toxiproxy:16379
+    DD_PAYFAKE_URL: http://toxiproxy:18090
     DD_MAIL_URL: http://mailsink:8091
     DD_WEBHOOK_KEY: ${DD_WEBHOOK_KEY:-dev-webhook-key}
     DD_AUTH_KEY: ${DD_AUTH_KEY:-dev-auth-key}
@@ -19,6 +20,7 @@ x-shop: &shop
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
+    toxiproxy: { condition: service_healthy }
   healthcheck:
     test: ["CMD", "/app", "healthcheck"]
     interval: 2s

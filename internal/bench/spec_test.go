@@ -44,11 +44,11 @@ func TestFindRejects(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "typo.yaml"), []byte("name: typo\nsales: {}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unordered := "name: unordered\nsale: {units: 1}\nswarm: {users: 1, duration_seconds: 1}\nactions: [{at_seconds: 5, payfake: {outage: true}}, {at_seconds: 1, payfake: {outage: false}}]\n"
-	if err := os.WriteFile(filepath.Join(dir, "unordered.yaml"), []byte(unordered), 0o600); err != nil {
+	endless := "name: endless\nsale: {units: 1}\nswarm: {users: 1, duration_seconds: 1}\nactions: [{at_seconds: 5, kill: shop}]\n"
+	if err := os.WriteFile(filepath.Join(dir, "endless.yaml"), []byte(endless), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"", "nope", "../x", "typo", "unordered"} {
+	for _, name := range []string{"", "nope", "../x", "typo", "endless"} {
 		if _, err := Find(dir, name); err == nil {
 			t.Errorf("%q was accepted", name)
 		}

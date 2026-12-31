@@ -19,16 +19,21 @@ import (
 
 // Run is what bench knows about a run.
 type Run struct {
-	Experiment     string    `json:"experiment"`
-	Strategy       string    `json:"strategy"`
-	Units          int       `json:"units"`
-	ScaleUsers     float64   `json:"scale_users"`
-	ExpectOversold bool      `json:"expect_oversold"`
-	ExpectRefunds  bool      `json:"expect_refunds"`
-	Commit         string    `json:"commit"`
-	Dirty          bool      `json:"dirty"` // the code had changes that were not committed
-	StartedAt      time.Time `json:"started_at"`
-	Host           string    `json:"host"`
+	Experiment      string  `json:"experiment"`
+	Strategy        string  `json:"strategy"`
+	Units           int     `json:"units"`
+	ScaleUsers      float64 `json:"scale_users"`
+	ExpectOversold  bool    `json:"expect_oversold"`
+	ExpectRefunds   bool    `json:"expect_refunds"`
+	ExpectEveryPath bool    `json:"expect_every_path"`
+	// BusiestCPU is the share of its CPU limit that each service used during its busiest half minute.
+	BusiestCPU      map[string]float64 `json:"busiest_cpu,omitempty"`
+	OutOfMemory     []string           `json:"out_of_memory,omitempty"`
+	DatabaseRetries int                `json:"database_retries"`
+	Commit          string             `json:"commit"`
+	Dirty           bool               `json:"dirty"` // the code had changes that were not committed
+	StartedAt       time.Time          `json:"started_at"`
+	Host            string             `json:"host"`
 }
 
 // Result is the outcome of one run.
@@ -58,6 +63,11 @@ type Result struct {
 	Outcomes          map[string]int `json:"outcomes"`
 	Problems          []string       `json:"problems"` // empty means the run is valid and passed
 }
+
+// tools carry the crowd to the shop. If one of them is the bottleneck, the run measures the tool.
+var tools = []string{"haproxy", "swarm", "toxiproxy"}
+
+const maxToolCPU = 0.85
 
 // earlySeconds is a period that is the same for every run, so that a strategy which never sells out can
 // be compared with one that does.
@@ -153,6 +163,14 @@ func (r *Result) judge(s swarm.Summary, reserves int) {
 		bad("invalid run: buyers started late (p99 %.0f ms) or requests waited in the simulator (p99 %.0f ms); the limit is 100 ms",
 			s.Lag.P99, s.SendDelay.P99)
 	}
+	for _, tool := range tools {
+		if used := r.BusiestCPU[tool]; used > maxToolCPU {
+			bad("invalid run: %s used %.0f %% of its CPU limit, so it may have slowed the sale down", tool, 100*used)
+		}
+	}
+	if len(r.OutOfMemory) > 0 {
+		bad("invalid run: out of memory: %v", r.OutOfMemory)
+	}
 	if r.Samples == 0 || reserves == 0 {
 		bad("invalid run: nothing was measured")
 	}
@@ -176,6 +194,13 @@ func (r *Result) judge(s swarm.Summary, reserves int) {
 	}
 	if r.Paid == 0 {
 		bad("nobody paid")
+	}
+	if r.ExpectEveryPath {
+		for _, row := range r.recovery() {
+			if row.n == 0 {
+				bad("%q was never needed, so it was not tested", row.name)
+			}
+		}
 	}
 	if r.ExpectRefunds && r.Recovery.Refunds == 0 {
 		bad("no late payment had to be refunded, so refunds were not tested")
@@ -225,6 +250,7 @@ func (r *Result) recovery() []recoveryRow {
 		{"Payment that was never created", c.CreatesNeverMade}, {"Payment cancelled at the deadline", c.DeadlineCancels},
 		{"Unit released while the provider was silent", c.UnresolvedReleases}, {"Late payment refunded", c.Refunds},
 		{"Duplicate mail ignored", c.DuplicateMails}, {"Message sent again", c.OutboxRetries},
+		{"Database transaction run again", r.DatabaseRetries},
 	}
 }
 
