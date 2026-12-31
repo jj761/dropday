@@ -267,7 +267,7 @@ func (l *lab) expectStatus(order, want string) {
 // settle lifts all faults and gives every job its turn until nothing is left to do.
 func (l *lab) settle() error {
 	l.faults(nil)
-	l.mail.SetErrorRate(0)
+	l.mail.Set(mailsink.Faults{})
 	for range 40 {
 		for _, job := range []func(context.Context) (int, error){
 			l.sweep, l.provider.Finalize, l.provider.Deliver, l.pay.Reconcile, l.relay, l.pay.ReconcileRefunds,

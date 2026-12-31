@@ -21,8 +21,14 @@ import (
 type Server struct {
 	db *db.DB
 
-	mu        sync.Mutex
-	errorRate float64 // share of requests that fail before anything is stored
+	mu     sync.Mutex
+	faults Faults
+}
+
+// Faults are the shares of requests that go wrong.
+type Faults struct {
+	Error5xx   float64 `json:"error_5xx"`   // fail before anything is stored
+	LoseAnswer float64 `json:"lose_answer"` // store the message, then hang up without saying so
 }
 
 // New returns a mail service without faults. Its table is part of payfake.Schema.
@@ -46,9 +52,9 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.mu.Lock()
-	rate := s.errorRate
+	faults := s.faults
 	s.mu.Unlock()
-	if rand.Float64() < rate { // #nosec G404 -- a fault for tests
+	if rand.Float64() < faults.Error5xx { // #nosec G404 -- a fault for tests
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
@@ -64,6 +70,9 @@ func (s *Server) postMessage(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
+	if rand.Float64() < faults.LoseAnswer { // #nosec G404 -- a fault for tests
+		panic(http.ErrAbortHandler)
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -73,19 +82,17 @@ func (s *Server) Admin() http.Handler {
 	mux.Handle("GET /metrics", promhttp.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("POST /admin/faults", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			Error5xx float64 `json:"error_5xx"`
-		}
+		var in Faults
 		dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || in.Error5xx < 0 || in.Error5xx > 1 {
+		if dec.Decode(&in) != nil || min(in.Error5xx, in.LoseAnswer) < 0 || max(in.Error5xx, in.LoseAnswer) > 1 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		s.SetErrorRate(in.Error5xx)
+		s.Set(in)
 	})
 	mux.HandleFunc("POST /admin/reset", func(w http.ResponseWriter, r *http.Request) {
-		s.SetErrorRate(0)
+		s.Set(Faults{})
 		if err := s.Reset(r.Context()); err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
@@ -93,11 +100,11 @@ func (s *Server) Admin() http.Handler {
 	return mux
 }
 
-// SetErrorRate makes a share of the requests fail.
-func (s *Server) SetErrorRate(rate float64) {
+// Set replaces the faults.
+func (s *Server) Set(faults Faults) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.errorRate = rate
+	s.faults = faults
 }
 
 // Reset forgets every message.

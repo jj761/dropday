@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dropday/internal/audit"
+	"dropday/internal/mailsink"
 	"dropday/internal/payfake"
 	"dropday/internal/sales"
 )
@@ -78,10 +79,10 @@ func chooseAction(rng *rand.Rand, held map[string]string) action {
 		return action{"wait " + d.String(), func(l *lab) error { l.pass(d); return nil }}
 	case n < 66:
 		s := randomFaults(rng)
-		mail := float64(rng.IntN(2))
+		mail := mailsink.Faults{Error5xx: float64(rng.IntN(2)), LoseAnswer: float64(rng.IntN(2))}
 		raw, _ := json.Marshal(s)
-		return action{fmt.Sprintf("faults %s, mail errors %g", raw, mail), func(l *lab) error {
-			l.mail.SetErrorRate(mail)
+		return action{fmt.Sprintf("faults %s, mail %+v", raw, mail), func(l *lab) error {
+			l.mail.Set(mail)
 			return l.provider.Set(s)
 		}}
 	case n < 74:
@@ -123,7 +124,7 @@ func play(l *lab, seed uint64, steps int) (log []string, r audit.Report, err err
 	rng := rand.New(rand.NewPCG(seed, 0)) // #nosec G404 -- a failing sequence must be repeatable
 	l.wipe()
 	l.faults(nil)
-	l.mail.SetErrorRate(0)
+	l.mail.Set(mailsink.Faults{})
 	l.open(modelUnits, []string{sales.UnitRows, sales.SingleRow}[seed%2])
 	held := map[string]string{}
 	for range steps {
@@ -188,7 +189,7 @@ func TestRandomSequences(t *testing.T) {
 	t.Logf("orders ended as %v, recovery paths %+v", ends, total)
 	// A path that was never taken has not been tested.
 	if c := total; c.ExpiredHolds*c.Cancellations*c.DuplicateWebhooks*c.DroppedWebhooks*c.AmbiguousCreates*c.CreatesNeverMade*
-		c.DeadlineCancels*c.UnresolvedReleases*c.Refunds*c.OutboxRetries == 0 {
+		c.DeadlineCancels*c.UnresolvedReleases*c.Refunds*c.OutboxRetries*c.DuplicateMails == 0 {
 		t.Errorf("some recovery path was never needed: %+v", c)
 	}
 }
@@ -205,6 +206,7 @@ func add(total, one *audit.Coverage) {
 	total.Refunds += one.Refunds
 	total.OutboxRetries += one.OutboxRetries
 	total.Replays += one.Replays
+	total.DuplicateMails += one.DuplicateMails
 }
 
 // reportShortest looks for the shortest beginning of the sequence that also fails.

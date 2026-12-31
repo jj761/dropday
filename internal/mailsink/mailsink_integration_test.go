@@ -39,11 +39,11 @@ func TestMessagesAreStoredOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	sink.SetErrorRate(1)
+	sink.Set(mailsink.Faults{Error5xx: 1})
 	if code := send(good); code != 500 {
 		t.Errorf("with the fault on: %d", code)
 	}
-	sink.SetErrorRate(0)
+	sink.Set(mailsink.Faults{})
 	for _, bad := range []string{`{}`, `{"event_id":"x"}`, strings.Replace(good, "order_confirmation", "spam", 1)} {
 		if code := send(bad); code != 400 {
 			t.Errorf("%s: %d, want 400", bad, code)
