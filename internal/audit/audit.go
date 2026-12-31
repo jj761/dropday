@@ -37,10 +37,12 @@ type Report struct {
 	// Oversold is the number of units promised to more than one live order at once.
 	Oversold int `json:"oversold"`
 	// DoubleCharged is the number of orders with more than one charge that was not refunded.
-	DoubleCharged int         `json:"double_charged"`
-	Checked       []string    `json:"checked"` // the invariants this audit looked at
-	Violations    []Violation `json:"violations"`
-	Coverage      *Coverage   `json:"coverage,omitempty"` // only in a final audit
+	DoubleCharged int `json:"double_charged"`
+	// Stuck is the number of orders that should have ended more than a minute ago.
+	Stuck      int         `json:"stuck"`
+	Checked    []string    `json:"checked"` // the invariants this audit looked at
+	Violations []Violation `json:"violations"`
+	Coverage   *Coverage   `json:"coverage,omitempty"` // only in a final audit
 }
 
 // check is a query that returns one line of text per violation, plus the total in every row.
@@ -134,6 +136,10 @@ func (r *Report) fill(ctx context.Context, tx pgx.Tx, checks []check) (err error
 	batch.Queue(`SELECT now(), starts_at, total_units FROM sales WHERE id = $1`, r.Sale)
 	batch.Queue(`SELECT status, count(*) FROM units WHERE sale_id = $1 GROUP BY status`, r.Sale)
 	batch.Queue(`SELECT status, count(*) FROM orders WHERE sale_id = $1 GROUP BY status`, r.Sale)
+	batch.Queue(`
+		SELECT count(*) FROM orders WHERE sale_id = $1 AND (
+			status = 'reserved' AND reserved_until < now() - interval '1 minute' OR
+			status = 'payment_pending' AND payment_deadline < now() - interval '1 minute')`, r.Sale)
 	for _, c := range checks {
 		batch.Queue(c.sql, r.Sale)
 	}
@@ -155,6 +161,9 @@ func (r *Report) fill(ctx context.Context, tx pgx.Tx, checks []check) (err error
 			return err
 		}
 	}
+	if err := results.QueryRow().Scan(&r.Stuck); err != nil {
+		return err
+	}
 	for _, c := range checks {
 		v, err := c.read(results)
 		if err != nil {
@@ -169,6 +178,31 @@ func (r *Report) fill(ctx context.Context, tx pgx.Tx, checks []check) (err error
 		}
 	}
 	return nil
+}
+
+// doubleCharged counts the orders of a sale with more than one charge that was not given back. The
+// provider does not know which sale an order belongs to, so the few suspects are looked up in the shop.
+func doubleCharged(ctx context.Context, ledger, shop *db.DB, sale string) (int, error) {
+	var suspects []string
+	err := ledger.WithConn(ctx, func(q db.Querier) error {
+		rows, err := q.Query(ctx, `
+			SELECT i.order_id FROM intents i
+			WHERE i.status = 'succeeded' AND NOT EXISTS (SELECT 1 FROM refunds r WHERE r.intent_id = i.id AND r.status = 'succeeded')
+			GROUP BY i.order_id HAVING count(*) > 1`)
+		if err != nil {
+			return err
+		}
+		suspects, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
+	})
+	if err != nil || len(suspects) == 0 {
+		return 0, err
+	}
+	n := 0
+	err = shop.WithConn(ctx, func(q db.Querier) error {
+		return q.QueryRow(ctx, `SELECT count(*) FROM orders WHERE sale_id = $1 AND id::text = ANY($2)`, sale, suspects).Scan(&n)
+	})
+	return n, err
 }
 
 func countByStatus(results pgx.BatchResults, into map[string]int) error {

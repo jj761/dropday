@@ -37,11 +37,26 @@ type Watcher struct {
 	mu     sync.Mutex
 	files  map[string]string // sale -> timeline file, "" for none
 	latest map[string]Report
+	trails map[string]trail
+
+	// Ledger is the provider's database. Without it nothing is said about double charges.
+	Ledger *db.DB
 }
+
+// Point is one moment of a sale: seconds since the opening, units sold, units reserved.
+type Point [3]float64
+
+// trail is the course of a sale. When it gets long, the oldest part is dropped.
+type trail struct {
+	dropped int
+	points  []Point
+}
+
+const maxTrail = 3600
 
 // NewWatcher returns a Watcher that is not watching anything yet.
 func NewWatcher(d *db.DB) *Watcher {
-	return &Watcher{db: d, files: map[string]string{}, latest: map[string]Report{}}
+	return &Watcher{db: d, files: map[string]string{}, latest: map[string]Report{}, trails: map[string]trail{}}
 }
 
 // Watch starts auditing a sale. If timeline is not empty, every report is appended to that file.
@@ -57,6 +72,7 @@ func (w *Watcher) Forget(sale string) {
 	defer w.mu.Unlock()
 	delete(w.files, sale)
 	delete(w.latest, sale)
+	delete(w.trails, sale)
 	for _, g := range []*prometheus.GaugeVec{violationGauge, unitGauge, orderGauge} {
 		g.DeletePartialMatch(prometheus.Labels{"sale": sale})
 	}
@@ -71,6 +87,18 @@ func (w *Watcher) Latest() map[string]Report {
 		out[sale] = r
 	}
 	return out
+}
+
+// Trail returns the points of a sale from number `from` on, and the number to ask for next time.
+func (w *Watcher) Trail(sale string, from int) ([]Point, int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	t := w.trails[sale]
+	end := t.dropped + len(t.points)
+	if from > end {
+		from = 0 // the sale was started again
+	}
+	return append([]Point{}, t.points[max(0, from-t.dropped):]...), end
 }
 
 // Run audits every watched sale once per interval until ctx ends.
@@ -97,6 +125,9 @@ func (w *Watcher) round(ctx context.Context) {
 
 	for sale, file := range files {
 		r, err := Live(ctx, w.db, sale)
+		if err == nil && w.Ledger != nil {
+			r.DoubleCharged, err = doubleCharged(ctx, w.Ledger, w.db, sale)
+		}
 		if errors.Is(err, ErrNoSale) {
 			w.Forget(sale)
 			continue
@@ -115,6 +146,12 @@ func (w *Watcher) round(ctx context.Context) {
 func (w *Watcher) record(r Report, file string) {
 	w.mu.Lock()
 	w.latest[r.Sale] = r
+	t := w.trails[r.Sale]
+	t.points = append(t.points, Point{r.At.Sub(r.StartsAt).Seconds(), float64(r.Units["sold"]), float64(r.Units["reserved"])})
+	if extra := len(t.points) - maxTrail; extra > 0 {
+		t.points, t.dropped = t.points[extra:], t.dropped+extra
+	}
+	w.trails[r.Sale] = t
 	w.mu.Unlock()
 
 	for _, status := range []string{"available", "reserved", "sold"} {

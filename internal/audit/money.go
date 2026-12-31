@@ -254,6 +254,8 @@ var afterCheckout = []string{"paid", "payment_failed", "expired", "refunded"}
 
 // checkHistory makes sure that nothing a buyer was told has been lost (I7).
 func checkHistory(in io.Reader, r *Report, orders map[string]storedOrder, cov *Coverage) error {
+	type request struct{ user, key string }
+	first := map[request]history.Event{} // the first clear answer to each successful reserve
 	lines := bufio.NewScanner(in)
 	for lines.Scan() {
 		line := lines.Bytes()
@@ -273,6 +275,16 @@ func checkHistory(in io.Reader, r *Report, orders map[string]storedOrder, cov *C
 		}
 		if e.Outcome == history.AlreadyHave {
 			cov.AlreadyHave++
+		}
+		// Without a key there is no telling whether two requests are the same one.
+		if e.Op == history.OpReserve && e.Key != "" && promised(e) {
+			id := request{e.User, e.Key}
+			if f, ok := first[id]; !ok {
+				first[id] = e
+			} else if f.Outcome != e.Outcome || f.OrderID != e.OrderID {
+				r.add("I7", "one request, two answers", "%s sent request %s more than once and was told %s for order %s, then %s for order %s",
+					e.User, e.Key, f.Outcome, f.OrderID, e.Outcome, e.OrderID)
+			}
 		}
 		o, exists := orders[e.OrderID]
 		lost := func(format string, args ...any) {
