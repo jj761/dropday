@@ -29,7 +29,7 @@ const (
 	prometheusURL = "http://127.0.0.1:9090"
 	liveURL       = "http://auditor:8099" // the auditor, as the simulator sees it
 	runsDir       = "results/runs"
-	leadSeconds   = 20 // from creating the sale to its opening, so the crowd can get ready
+	leadSeconds   = 30 // from creating the sale to its opening, so the crowd can get ready
 	settleLimit   = 15 * time.Minute
 )
 
@@ -63,7 +63,11 @@ func (r *Runner) Prepare(ctx context.Context) error {
 	if err := compose(ctx, "--profile", "tools", "build", "--quiet"); err != nil {
 		return err
 	}
-	return compose(ctx, "up", "-d", "--wait", "--quiet-pull")
+	if err := compose(ctx, "up", "-d", "--wait", "--quiet-pull"); err != nil {
+		return err
+	}
+	// An experiment that was cut off may have left the network slow.
+	return r.call(ctx, "POST", toxiproxyURL+"/reset", nil, http.StatusNoContent)
 }
 
 // saleName is the sale that an experiment creates.
