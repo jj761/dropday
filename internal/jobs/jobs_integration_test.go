@@ -137,12 +137,30 @@ func TestSweepDuringACheckout(t *testing.T) {
 				_, err := sweep(d)
 				swept <- err
 			}()
-			time.Sleep(300 * time.Millisecond) // the bug waits for the order, after it has freed the unit
+			// The correct sweeper passes over the locked order and is done. The bug frees the unit and then waits
+			// for the order.
+			done := false
+			for waiting := false; !done && !waiting; {
+				select {
+				case err := <-swept:
+					if err != nil {
+						t.Fatal(err)
+					}
+					done = true
+				case <-time.After(10 * time.Millisecond):
+					if err := d.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM pg_stat_activity
+						WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			if err := checkout.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-swept; err != nil {
-				t.Fatal(err)
+			if !done {
+				if err := <-swept; err != nil {
+					t.Fatal(err)
+				}
 			}
 			r, err := audit.Live(ctx, d, sale.ID)
 			if err != nil {
