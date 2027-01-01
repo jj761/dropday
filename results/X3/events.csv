@@ -1,0 +1,35 @@
+second,event
+10.8,killed dropday-shop-3
+15.9,killed dropday-worker-2
+16.1,started dropday-shop-3 again
+20.0,network to postgres: latency map[jitter:50 latency:100]
+20.9,started dropday-worker-2 again
+21.1,killed dropday-shop-3
+25.6,started dropday-shop-3 again
+30.9,killed dropday-shop-3
+31.7,restarted redis
+35.7,started dropday-shop-3 again
+40.0,network to postgres is normal again
+40.9,killed dropday-worker-2
+41.1,killed dropday-shop-3
+45.0,payfake map[outage:true]
+45.9,started dropday-worker-2 again
+46.0,started dropday-shop-3 again
+51.0,killed dropday-shop-3
+55.9,started dropday-shop-3 again
+61.1,killed dropday-shop-1
+65.9,started dropday-shop-1 again
+71.1,killed dropday-shop-2
+75.0,payfake map[outage:false]
+75.9,started dropday-shop-2 again
+81.0,killed dropday-shop-1
+85.9,started dropday-shop-1 again
+91.0,killed dropday-shop-2
+95.0,restarted postgres
+95.9,started dropday-shop-2 again
+101.0,killed dropday-shop-3
+105.8,started dropday-shop-3 again
+110.9,killed dropday-shop-2
+115.7,started dropday-shop-2 again
+120.9,killed dropday-shop-2
+125.8,started dropday-shop-2 again

@@ -38,3 +38,9 @@ One Windows laptop with 16 GB of memory. Docker got 11 processors and 11 GB. The
 ## Crowd size
 
 The experiments are written for 500,000 buyers in 60 seconds. The laptop cannot send that many requests on time, so the crowd is scaled down with `--scale-users`. The number of buyers in the results is the number that took part. Whether an invariant holds does not depend on this number, but a larger crowd gives a mistake more chances to show.
+
+## What X2 showed
+
+- The counter row stays at about 50 reserves per second, with 8 workers as with 256. More workers only wait longer: the median rose from 54 ms to 2.1 s.
+- One row per unit reached 226 to 292 per second, about five times as much. It does not grow with more workers either, because Postgres already used all of its processor limit.
+- Starting at a random unit did not help. Everyone starting at unit 1 was slightly faster in five of the six comparisons, but each number comes from one run of 10 seconds, which is too little to call that a difference.

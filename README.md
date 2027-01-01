@@ -44,18 +44,50 @@ More in [ARCHITECTURE](docs/ARCHITECTURE.md), [DESIGN](docs/DESIGN.md) and [API]
 
 Every number comes from a recorded run in [results](results). Runs in which the measuring tools were the bottleneck are not used. [EXPERIMENTS](docs/EXPERIMENTS.md) explains the method and its limits.
 
+![Four results: units promised twice, contention, violations during the chaos sale, and its money](results/headline.png)
+
+- With the same crowd, the naive shop promised up to 946 units to more than one buyer. The other two never did.
+- The final design made 276 reservations per second in the first 30 seconds, the counter row 75.
+- In the chaos sale, 532 audits found nothing wrong, and nobody was charged twice. 148 payments that came too late were sent back.
+- On one laptop most requests are still told to come back in a moment: 68.5 % for the final design in X1, 94.1 % for the counter row. Each sale was run once, and the speeds only compare the designs with each other.
+
 <!-- results:begin, written by `task report:final` -->
 
 | Sale | Buyers | Units | Paid | Most units oversold at once | Charged twice | Broken invariants at the end | Reserves/s in the first 30 s | Successful reserve p50 / p99 |
 |---|---|---|---|---|---|---|---|---|
+| X1-naive (naive) | 15000 | 10000 | 4324 | 946 | 0 | 5102 | 112 | 2021 / 2689 ms |
+| X1-single_row (single_row) | 15000 | 10000 | 2969 | 0 | 0 | 0 | 75 | 2124 / 3338 ms |
 | X1-unit_rows (unit_rows) | 15000 | 10000 | 6556 | 0 | 0 | 0 | 276 | 872 / 3584 ms |
+| X3 (unit_rows) | 15000 | 10000 | 1856 | 0 | 0 | 0 | 223 | 814 / 2599 ms |
+| X4 (unit_rows) | 15000 | 2000 | 1176 | 0 | 0 | 0 | 59 | 938 / 4264 ms |
 
 | Order check | Requests checked | Linearizable |
 |---|---|---|
 | X5-unit_rows | 1193 | yes |
 | X5-naive | 3470 | no, as expected |
 
-No valid run yet: X1-naive, X1-single_row, X3, X4, X2, X6.
+| Contention (X2) | Workers | Reserves/s | p99 |
+|---|---|---|---|
+| single_row | 8 | 51 | 322 ms |
+| single_row | 16 | 52 | 677 ms |
+| single_row | 32 | 52 | 915 ms |
+| single_row | 64 | 50 | 1435 ms |
+| single_row | 128 | 50 | 2245 ms |
+| single_row | 256 | 49 | 2908 ms |
+| unit_rows, random start | 8 | 229 | 65 ms |
+| unit_rows, random start | 16 | 253 | 76 ms |
+| unit_rows, random start | 32 | 266 | 112 ms |
+| unit_rows, random start | 64 | 254 | 204 ms |
+| unit_rows, random start | 128 | 226 | 465 ms |
+| unit_rows, random start | 256 | 274 | 598 ms |
+| unit_rows, everyone starts at unit 1 | 8 | 239 | 54 ms |
+| unit_rows, everyone starts at unit 1 | 16 | 277 | 72 ms |
+| unit_rows, everyone starts at unit 1 | 32 | 268 | 116 ms |
+| unit_rows, everyone starts at unit 1 | 64 | 245 | 281 ms |
+| unit_rows, everyone starts at unit 1 | 128 | 292 | 324 ms |
+| unit_rows, everyone starts at unit 1 | 256 | 284 | 581 ms |
+
+No valid run yet: X6.
 
 <!-- results:end -->
 

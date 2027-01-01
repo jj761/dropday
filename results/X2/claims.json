@@ -1,0 +1,250 @@
+{
+  "commit": "c40723a",
+  "dirty": false,
+  "units": 10000,
+  "busiest_cpu": {
+    "auditor": 0.17089999999999994,
+    "haproxy": 0.22868888888888886,
+    "mailsink": 0.19320000000000004,
+    "payfake": 0.2687666666666667,
+    "postgres": 1.0379083333333339,
+    "prometheus": 0.21346666666666647,
+    "redis": 0.18616666666666662,
+    "shop": 0.7024444444444445,
+    "toxiproxy": 0.8003555555555556,
+    "worker": 0.23423333333333338
+  },
+  "lines": [
+    {
+      "name": "single_row",
+      "results": [
+        {
+          "workers": 8,
+          "seconds": 10,
+          "reserved": 511,
+          "per_second": 51.1,
+          "latency": {
+            "p50_ms": 54.431,
+            "p99_ms": 322.047,
+            "max_ms": 520.703
+          },
+          "refused": 0
+        },
+        {
+          "workers": 16,
+          "seconds": 10,
+          "reserved": 519,
+          "per_second": 51.9,
+          "latency": {
+            "p50_ms": 121.599,
+            "p99_ms": 676.863,
+            "max_ms": 910.847
+          },
+          "refused": 0
+        },
+        {
+          "workers": 32,
+          "seconds": 10,
+          "reserved": 521,
+          "per_second": 52.1,
+          "latency": {
+            "p50_ms": 245.375,
+            "p99_ms": 915.455,
+            "max_ms": 1506.303
+          },
+          "refused": 0
+        },
+        {
+          "workers": 64,
+          "seconds": 10,
+          "reserved": 499,
+          "per_second": 49.9,
+          "latency": {
+            "p50_ms": 592.895,
+            "p99_ms": 1434.623,
+            "max_ms": 1833.983
+          },
+          "refused": 0
+        },
+        {
+          "workers": 128,
+          "seconds": 10,
+          "reserved": 503,
+          "per_second": 50.3,
+          "latency": {
+            "p50_ms": 1242.111,
+            "p99_ms": 2244.607,
+            "max_ms": 2549.759
+          },
+          "refused": 0
+        },
+        {
+          "workers": 256,
+          "seconds": 10,
+          "reserved": 486,
+          "per_second": 48.6,
+          "latency": {
+            "p50_ms": 2093.055,
+            "p99_ms": 2908.159,
+            "max_ms": 3272.703
+          },
+          "refused": 88
+        }
+      ]
+    },
+    {
+      "name": "unit_rows, random start",
+      "results": [
+        {
+          "workers": 8,
+          "seconds": 10,
+          "reserved": 2290,
+          "per_second": 229,
+          "latency": {
+            "p50_ms": 16.447,
+            "p99_ms": 64.671,
+            "max_ms": 83.071
+          },
+          "refused": 0
+        },
+        {
+          "workers": 16,
+          "seconds": 10,
+          "reserved": 2528,
+          "per_second": 252.8,
+          "latency": {
+            "p50_ms": 25.983,
+            "p99_ms": 76.415,
+            "max_ms": 93.119
+          },
+          "refused": 0
+        },
+        {
+          "workers": 32,
+          "seconds": 10,
+          "reserved": 2657,
+          "per_second": 265.7,
+          "latency": {
+            "p50_ms": 64.447,
+            "p99_ms": 112.255,
+            "max_ms": 170.751
+          },
+          "refused": 0
+        },
+        {
+          "workers": 64,
+          "seconds": 10,
+          "reserved": 2541,
+          "per_second": 254.1,
+          "latency": {
+            "p50_ms": 118.783,
+            "p99_ms": 204.415,
+            "max_ms": 276.991
+          },
+          "refused": 0
+        },
+        {
+          "workers": 128,
+          "seconds": 10,
+          "reserved": 2256,
+          "per_second": 225.6,
+          "latency": {
+            "p50_ms": 278.783,
+            "p99_ms": 465.151,
+            "max_ms": 488.959
+          },
+          "refused": 0
+        },
+        {
+          "workers": 256,
+          "seconds": 10,
+          "reserved": 2735,
+          "per_second": 273.5,
+          "latency": {
+            "p50_ms": 485.631,
+            "p99_ms": 597.503,
+            "max_ms": 642.559
+          },
+          "refused": 0
+        }
+      ]
+    },
+    {
+      "name": "unit_rows, everyone starts at unit 1",
+      "results": [
+        {
+          "workers": 8,
+          "seconds": 10,
+          "reserved": 2389,
+          "per_second": 238.9,
+          "latency": {
+            "p50_ms": 15.871,
+            "p99_ms": 54.399,
+            "max_ms": 95.487
+          },
+          "refused": 0
+        },
+        {
+          "workers": 16,
+          "seconds": 10,
+          "reserved": 2769,
+          "per_second": 276.9,
+          "latency": {
+            "p50_ms": 23.663,
+            "p99_ms": 72.255,
+            "max_ms": 94.975
+          },
+          "refused": 0
+        },
+        {
+          "workers": 32,
+          "seconds": 10,
+          "reserved": 2685,
+          "per_second": 268.5,
+          "latency": {
+            "p50_ms": 62.175,
+            "p99_ms": 115.839,
+            "max_ms": 157.055
+          },
+          "refused": 0
+        },
+        {
+          "workers": 64,
+          "seconds": 10,
+          "reserved": 2451,
+          "per_second": 245.1,
+          "latency": {
+            "p50_ms": 117.311,
+            "p99_ms": 281.087,
+            "max_ms": 356.607
+          },
+          "refused": 0
+        },
+        {
+          "workers": 128,
+          "seconds": 10,
+          "reserved": 2925,
+          "per_second": 292.5,
+          "latency": {
+            "p50_ms": 212.863,
+            "p99_ms": 324.351,
+            "max_ms": 378.367
+          },
+          "refused": 0
+        },
+        {
+          "workers": 256,
+          "seconds": 10,
+          "reserved": 2843,
+          "per_second": 284.3,
+          "latency": {
+            "p50_ms": 455.935,
+            "p99_ms": 581.119,
+            "max_ms": 598.527
+          },
+          "refused": 0
+        }
+      ]
+    }
+  ]
+}

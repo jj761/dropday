@@ -1,0 +1,3 @@
+second,event
+20.0,payfake map[outage:true]
+140.0,payfake map[outage:false]
