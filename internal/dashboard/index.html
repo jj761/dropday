@@ -302,7 +302,8 @@ function newCard(name) {
   return card;
 }
 
-const short = text => text.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f-]{22}\b/g, "$1");
+// Order numbers begin with the time, so orders of the same moment differ only near the end.
+const short = text => text.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{4}([0-9a-f]{8})\b/g, "$1");
 
 function verdict(card, r, age, broken) {
   const box = card.find(".verdict"), quiet = Math.round((performance.now() - card.changed) / 1000), taken = (r.units.sold ?? 0) + (r.units.reserved ?? 0);
