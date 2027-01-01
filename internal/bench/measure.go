@@ -136,7 +136,7 @@ var series = map[string]string{
 	"units":       `max by (sale, status) (dd_units)`,
 	"orders":      `max by (sale, status) (dd_orders)`,
 	"violations":  `max by (sale, invariant) (dd_invariant_violations)`,
-	"job_lag":     `max by (job) (label_replace(dd_job_lag_seconds, "job", "$1", "exported_job", "(.+)"))`,
+	"job_lag":     `max by (job) (label_replace(max by (exported_job) (dd_job_lag_seconds), "job", "$1", "exported_job", "(.+)"))`,
 	"db_retries":  `sum(increase(dd_db_tx_retries_total[5s]))`,
 	"faults":      `sum by (fault) (payfake_faults_total)`,
 	"shops_up":    `sum(up{job="shop"})`,
