@@ -40,10 +40,12 @@ tasks:
 
   test:integration:
     desc: Run the integration tests against the running Postgres and Redis (task up)
-    cmds: [go test -tags integration ./...]
+    # Two packages at a time: with more, the database is too busy for the tests on a laptop.
+    cmds: [go test -tags integration -count=1 -p 2 ./...]
 
   vuln:
     desc: Look for known vulnerabilities in the code that is really used
+    env: { GOTOOLCHAIN: go1.27.5 } # the version that the images are built with
     cmds: [go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...]
 
   check:
