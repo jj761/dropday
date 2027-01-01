@@ -2,234 +2,550 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Drop Day</title>
-<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Drop Day: live sales</title>
+<meta name="description" content="Watch a flash sale as it happens, and see at once if a unit is promised to two buyers.">
+<meta name="theme-color" content="#f2f5f1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231f6a5a'/%3E%3Cg fill='%23fff'%3E%3Crect x='5' y='5' width='6' height='6' rx='1.5'/%3E%3Crect x='13' y='5' width='6' height='6' rx='1.5' opacity='.45'/%3E%3Crect x='5' y='13' width='6' height='6' rx='1.5' opacity='.45'/%3E%3Crect x='13' y='13' width='6' height='6' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
+<script>
+  // Before the first paint, so that the page never flashes in the wrong theme.
+  try { const t = localStorage.getItem("theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch { /* storage can be blocked */ }
+</script>
 <style>
   :root {
     color-scheme: light;
-    --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
-    --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
-    --sold: #257de0; --reserved: #ec6520; --good: #006c10; --critical: #d23233; --alarm: #d23233;
+    --page: #f2f5f1; --card: #ffffff; --well: #f2f5f1; --ink: #22332f; --soft: #596763; --line: rgba(34,51,47,.12);
+    --accent: #1f6a5a; --on-accent: #ffffff;
+    --sold: #1f6a5a; --held: #569f8d; --free: #dfe8e1; --calm: #b9c7bf; --grid: rgba(34,51,47,.1);
+    --good-bg: #e2eee6; --good-ink: #1b5b4d; --bad: #c2452f; --bad-bg: #fbe9e4; --bad-ink: #9c3220; --wait-bg: #e9ede8;
+    --r-lg: 20px; --r-md: 12px; --r-sm: 8px;
+    --ease: cubic-bezier(.2,.8,.2,1);
+    --display: "Segoe UI Variable Display", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    --text: "Segoe UI Variable Text", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #111a18; --card: #182421; --well: #111a18; --ink: #e9f0ec; --soft: #a2b1aa; --line: rgba(233,240,236,.12);
+    --accent: #8fd3c0; --on-accent: #10211c;
+    --sold: #8fd3c0; --held: #3f8474; --free: #293731; --calm: #53655d; --grid: rgba(233,240,236,.1);
+    --good-bg: #1e3a32; --good-ink: #a9e0d0; --bad: #ef7f68; --bad-bg: #452820; --bad-ink: #ffc0b2; --wait-bg: #24312c;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-theme="light"]) {
       color-scheme: dark;
-      --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
-      --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
-      --sold: #338ced; --reserved: #e76624; --good: #53c556; --critical: #dc3c3d; --alarm: #d23233;
+      --page: #111a18; --card: #182421; --well: #111a18; --ink: #e9f0ec; --soft: #a2b1aa; --line: rgba(233,240,236,.12);
+      --accent: #8fd3c0; --on-accent: #10211c;
+      --sold: #8fd3c0; --held: #3f8474; --free: #293731; --calm: #53655d; --grid: rgba(233,240,236,.1);
+      --good-bg: #1e3a32; --good-ink: #a9e0d0; --bad: #ef7f68; --bad-bg: #452820; --bad-ink: #ffc0b2; --wait-bg: #24312c;
     }
   }
-  * { box-sizing: border-box; margin: 0; }
-  body { background: var(--page); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 20px; }
-  header { display: flex; align-items: baseline; gap: 16px; margin-bottom: 16px; }
-  h1 { font-size: 24px; }
-  #link { color: var(--ink-2); }
-  #link.lost { color: var(--critical); font-weight: 600; }
-  #sales { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(560px, 100%), 1fr)); gap: 16px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
-  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
-  h2 { font-size: 22px; overflow-wrap: anywhere; }
-  h3 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 18px 0 8px; }
-  .clock { color: var(--ink-2); white-space: nowrap; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
-  .tile { position: relative; border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-width: 0; }
-  .tile b { display: block; font-size: 30px; line-height: 1.15; font-weight: 650; }
-  .crowd .tile b { font-size: 26px; }
-  .tile span { color: var(--ink-2); font-size: 14px; }
-  .tile.ok::after, .tile.bad::after { position: absolute; top: 4px; right: 8px; font-size: 15px; }
-  .tile.ok::after { content: "✓"; color: var(--good); }
-  .tile.bad { background: var(--alarm); border-color: var(--alarm); }
-  .tile.bad b, .tile.bad span { color: #fff; }
-  .tile.bad::after { content: "✕"; color: #fff; }
-  .violations { margin-top: 10px; padding: 0; list-style: none; font-size: 14px; }
-  .violations li { border-left: 3px solid var(--critical); padding: 2px 0 2px 10px; margin-top: 6px; overflow-wrap: anywhere; }
-  .legend { display: flex; gap: 16px; color: var(--ink-2); font-size: 14px; }
-  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
-  .plot { position: relative; }
-  canvas { display: block; width: 100%; height: 200px; }
-  .tip { position: absolute; top: 6px; pointer-events: none; background: var(--surface); border: 1px solid var(--axis); border-radius: 6px; padding: 6px 9px; font-size: 13px; white-space: nowrap; }
-  ol { list-style: none; padding: 0; font-size: 15px; }
-  .feed { height: 17.5em; overflow: hidden; margin-top: 10px; }
-  .feed li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  time { color: var(--ink-2); font-variant-numeric: tabular-nums; margin-right: 10px; }
-  .none { color: var(--ink-2); }
-  #events { margin-top: 16px; }
-  #events ol { max-height: 13em; overflow: auto; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--page); color: var(--ink); font: 16px/1.5 var(--text); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, .big { font-family: var(--display); font-weight: 600; letter-spacing: -.02em; line-height: 1.15; text-wrap: balance; }
+  h3 { font-size: 16px; letter-spacing: -.005em; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  ul, ol { list-style: none; }
+  .wrap { max-width: 1520px; margin: 0 auto; padding: 0 40px; }
+  .soft { color: var(--soft); }
+  .num { font-variant-numeric: tabular-nums; }
   [hidden] { display: none !important; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .skip { position: absolute; left: 40px; top: -60px; background: var(--accent); color: var(--on-accent); padding: 10px 16px; border-radius: var(--r-sm); z-index: 2; }
+  .skip:focus { top: 10px; }
+
+  .bar { border-bottom: 1px solid var(--line); }
+  .bar .wrap { display: flex; align-items: center; gap: 12px; height: 64px; }
+  .logo { display: flex; align-items: center; gap: 10px; font: 600 18px/1 var(--display); letter-spacing: -.01em; margin-right: auto; }
+  .logo svg { width: 26px; height: 26px; color: var(--accent); }
+  .link { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--soft); }
+  .link::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--soft); }
+  .link[data-state="live"]::before { background: var(--accent); }
+  .link[data-state="lost"] { color: var(--bad-ink); font-weight: 600; }
+  .link[data-state="lost"]::before { background: var(--bad); }
+  .icon { display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: var(--r-md); background: none; transition: background 150ms var(--ease); }
+  .icon svg { width: 20px; height: 20px; }
+  .text { border: 0; background: none; color: var(--accent); font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 12px; margin: -10px -12px -10px 0; border-radius: var(--r-sm); transition: background 150ms var(--ease); }
+
+  .intro { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; padding-top: 32px; padding-bottom: 28px; }
+  h1 { font-size: clamp(28px, 2.6vw, 40px); }
+  .intro p { margin-top: 6px; max-width: 92ch; color: var(--soft); }
+  .clock { text-align: right; white-space: nowrap; }
+  .clock .big { display: block; font-size: clamp(28px, 2.6vw, 40px); }
+  .clock .soft { font-size: 14px; }
+
+  #sales { display: grid; gap: 24px; padding-bottom: 24px; }
+  .sale { display: grid; gap: 24px; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 28px; min-width: 0; }
+  .sale > * { min-width: 0; }
+  .who { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+  .who h2 { font-size: 22px; }
+  .who p { color: var(--soft); font-size: 15px; }
+  .own { color: var(--soft); font-size: 14px; white-space: nowrap; }
+
+  .verdict { display: grid; grid-template-columns: auto 1fr; gap: 2px 16px; align-items: center; padding: 18px 20px; border-radius: var(--r-md); background: var(--wait-bg); transition: background 240ms var(--ease), color 240ms var(--ease); }
+  .verdict svg { grid-row: span 2; width: 36px; height: 36px; }
+  .verdict .big { font-size: clamp(20px, 1.7vw, 26px); }
+  .verdict[data-state="good"] { background: var(--good-bg); color: var(--good-ink); }
+  .verdict[data-state="bad"] { background: var(--bad-bg); color: var(--bad-ink); }
+
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; min-height: 24px; }
+  .head .soft { font-size: 14px; }
+  canvas { display: block; width: 100%; }
+  .key { display: flex; flex-wrap: wrap; gap: 10px 32px; margin-top: 16px; }
+  .key div { display: grid; grid-template-columns: 12px auto; gap: 0 8px; align-items: center; }
+  .key dt { grid-column: 2; font-size: 14px; color: var(--soft); }
+  .key dd { grid-column: 2; grid-row: 1; font: 600 22px/1.2 var(--display); }
+  .key i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
+  .key .alarm dd, .key .alarm dt { color: var(--bad-ink); }
+
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0 32px; }
+  .checks li { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .checks svg { width: 20px; height: 20px; color: var(--accent); }
+  .checks b { font-weight: 600; }
+  .checks [data-bad] { color: var(--bad-ink); font-weight: 600; }
+  .checks [data-bad] svg { color: var(--bad); }
+
+  .plot { position: relative; }
+  .plot canvas { height: 190px; }
+  .mini { display: flex; gap: 16px; font-size: 14px; color: var(--soft); }
+  .mini span { display: flex; align-items: center; gap: 6px; }
+  .mini i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
+  .tip { position: absolute; top: 0; pointer-events: none; background: var(--ink); color: var(--page); border-radius: var(--r-sm); padding: 6px 10px; font-size: 14px; white-space: nowrap; }
+
+  .figures { display: flex; flex-wrap: wrap; gap: 8px 40px; margin-bottom: 16px; }
+  .figures b { display: block; font: 600 26px/1.2 var(--display); letter-spacing: -.02em; }
+  .figures span { font-size: 14px; color: var(--soft); }
+  .split { display: flex; gap: 3px; height: 12px; }
+  .split i { border-radius: 4px; background: var(--c); flex: 0 1 0; transition: flex-grow 400ms var(--ease); }
+  .feed { margin-top: 16px; height: 180px; overflow: hidden; }
+  .feed li { display: flex; align-items: center; gap: 10px; height: 36px; border-top: 1px solid var(--line); font-size: 15px; white-space: nowrap; }
+  .feed i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+  .feed span:last-child { margin-left: auto; color: var(--soft); overflow: hidden; text-overflow: ellipsis; }
+
+  details { border-top: 1px solid var(--line); padding-top: 4px; }
+  summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; color: var(--bad-ink); list-style: none; border-radius: var(--r-sm); }
+  summary::-webkit-details-marker { display: none; }
+  summary svg { width: 16px; height: 16px; transition: transform 150ms var(--ease); }
+  details[open] summary svg { transform: rotate(90deg); }
+  details li { font-size: 15px; padding: 8px 0; overflow-wrap: anywhere; }
+
+  .broke li { display: grid; grid-template-columns: 64px 1fr auto; gap: 12px; align-items: center; min-height: 40px; border-top: 1px solid var(--line); font-size: 15px; }
+    .broke .state { font-size: 14px; color: var(--soft); }
+  .broke [data-now] .state { color: var(--bad-ink); font-weight: 600; }
+
+  .empty { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 56px; margin-top: 40px; margin-bottom: 40px; }
+  .empty p { margin: 12px 0 28px; max-width: 46ch; }
+  .empty svg.field { width: 100%; height: auto; }
+  .run { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; align-items: center; background: var(--well); border-radius: var(--r-md); padding: 12px 12px 12px 18px; margin-top: 12px; }
+  .run code { font: 15px/1.4 var(--mono); overflow-wrap: anywhere; }
+  .run span { font-size: 14px; color: var(--soft); grid-row: 2; }
+  .copy { grid-row: 1 / 3; grid-column: 2; min-width: 88px; height: 44px; border: 0; border-radius: var(--r-sm); background: var(--accent); color: var(--on-accent); font-weight: 600; transition: transform 150ms var(--ease), filter 150ms var(--ease); }
+
+  @media (hover: hover) and (pointer: fine) {
+    .icon:hover, .text:hover { background: var(--line); }
+    .copy:hover { transform: translateY(-1px); filter: brightness(1.08); }
+  }
+  .copy:active { transform: translateY(1px) scale(.985); transition-duration: 90ms; }
+
+  /* Two shops: the same parts stand on the same lines, so that they can be compared at a glance. */
+  @media (min-width: 1000px) {
+    #sales.pair { grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); }
+    .pair .sale { grid-row: span 7; grid-template-rows: subgrid; }
+    .pair .sale > details { align-self: start; }
+    .solo .sale { grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 32px 40px; }
+    .solo .verdict { grid-column: 1 / -1; }
+    .solo .stock { grid-column: span 7; } .solo .rules { grid-column: span 5; } .solo .checks { grid-template-columns: 1fr; }
+    .solo .time { grid-column: span 7; } .solo .crowd { grid-column: span 5; }
+    .solo details { grid-column: 1 / -1; }
+    .solo .checks li { padding: 13px 0; }
+    .broke ol { columns: 2; column-gap: 40px; } .broke li { break-inside: avoid; }
+  }
+  .solo .who { display: none; }
+  @media (max-width: 999px) { .empty { grid-template-columns: 1fr; gap: 40px; padding: 32px; } }
+  @media (max-width: 639px) {
+    .wrap { padding: 0 16px; } .skip { left: 16px; }
+    .intro { padding-top: 24px; padding-bottom: 20px; flex-direction: column; align-items: flex-start; gap: 16px; } .clock { text-align: left; }
+    .sale { padding: 20px; } .verdict { padding: 16px; gap: 2px 12px; }
+    .checks { grid-template-columns: 1fr; } .key { gap: 12px 24px; } .figures { gap: 8px 28px; }
+    .empty { padding: 24px; margin-top: 16px; } .run code { grid-column: 1 / -1; font-size: 14px; margin-bottom: 6px; } .copy { grid-row: 2; } .link span { display: none; }
+    .broke li { grid-template-columns: 52px 1fr; padding: 8px 0; gap: 0 12px; } .broke .state { grid-column: 2; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<header><h1>Drop Day</h1><span id="link" role="status">connecting</span></header>
-<main id="sales"></main>
-<p id="empty" class="none">No sale is being watched. Start one with: task demo</p>
-<section id="events" class="card" hidden><h2>What was done to the shop</h2><ol></ol></section>
+<a class="skip" href="#main">Skip to the sales</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-good" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".16"/><path d="m7.5 12.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".16"/><path d="M12 7v6M12 16.6v.1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor" opacity=".12"/><path d="M12 7v5.2l3.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="bar"><div class="wrap">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="9" height="9" rx="2.5"/><rect x="13" y="2" width="9" height="9" rx="2.5" opacity=".4"/><rect x="2" y="13" width="9" height="9" rx="2.5" opacity=".4"/><rect x="13" y="13" width="9" height="9" rx="2.5"/></svg>Drop Day</div>
+  <div class="link" id="link" role="status">Connecting</div>
+  <button class="icon" id="theme" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></svg></button>
+</div></header>
+
+<main id="main">
+  <div class="wrap intro" id="intro" hidden>
+    <div><h1></h1><p></p></div>
+    <div class="clock"><span class="soft"></span><span class="big num"></span></div>
+  </div>
+  <div class="wrap" id="sales"></div>
+  <div class="wrap" id="chaos" hidden style="padding-bottom:40px">
+    <section class="sale broke"><div><div class="head"><h2 style="font-size:22px">What was broken on purpose</h2><span class="soft"></span></div><ol aria-label="What was broken on purpose, newest first"></ol></div></section>
+  </div>
+  <div class="wrap" id="none" hidden>
+    <section class="empty">
+      <div>
+        <h1>No sale is running</h1>
+        <p>Start one in a terminal. This page fills by itself as soon as the sale is prepared.</p>
+        <div class="run"><code>task demo</code><span>Two shops, one crowd, about five minutes</span><button class="copy" type="button" aria-label="Copy task demo">Copy</button></div>
+        <div class="run"><code>task bench -- X3 --scale-users 0.03</code><span>One shop while everything around it breaks, about ten minutes</span><button class="copy" type="button" aria-label="Copy task bench X3">Copy</button></div>
+      </div>
+      <svg class="field" viewBox="0 0 480 300" role="img" aria-label="A field of squares, one for each unit"></svg>
+    </section>
+  </div>
+</main>
 
 <template id="card">
-  <article class="card">
-    <div class="top"><h2></h2><span class="clock"></span></div>
-    <div class="tiles stock"></div>
-    <ul class="violations"></ul>
-    <h3>Units over time</h3>
-    <div class="legend"><span><i style="background:var(--sold)"></i>Sold</span><span><i style="background:var(--reserved)"></i>Reserved</span></div>
-    <div class="plot"><canvas role="img" aria-label="Units sold and reserved over time; the current values are in the counters above"></canvas><div class="tip" hidden></div></div>
-    <h3>Live crowd</h3>
-    <p class="none nocrowd">No crowd data</p>
-    <div class="crowd"><div class="tiles people"></div><ol class="feed"></ol></div>
+  <article class="sale">
+    <header class="who"><div><h2></h2><p></p></div><span class="own num"></span></header>
+    <div class="verdict"><svg aria-hidden="true"><use href="#i-wait"/></svg><p class="big"></p><p class="why"></p></div>
+    <section class="stock">
+      <div class="head"><h3>Stock</h3><span class="soft per"></span></div>
+      <canvas class="map" role="img"></canvas>
+      <dl class="key num">
+        <div style="--c:var(--sold)"><i></i><dt>Sold</dt><dd class="sold">0</dd></div>
+        <div style="--c:var(--held)"><i></i><dt>Reserved</dt><dd class="held">0</dd></div>
+        <div style="--c:var(--free)"><i></i><dt>Free</dt><dd class="free">0</dd></div>
+        <div style="--c:var(--bad)" class="alarm" hidden><i></i><dt>Promised to several</dt><dd class="twice">0</dd></div>
+      </dl>
+    </section>
+    <section class="rules"><div class="head"><h3>Checks</h3><span class="soft">About once a second</span></div><ul class="checks"></ul></section>
+    <section class="time">
+      <div class="head"><h3>Units taken over time</h3><div class="mini"><span style="--c:var(--held)"><i></i>Reserved</span><span style="--c:var(--sold)"><i></i>Sold</span></div></div>
+      <div class="plot"><canvas class="curve" role="img"></canvas><div class="tip num" hidden></div></div>
+    </section>
+    <section class="crowd">
+      <div class="head"><h3>Live crowd</h3><button class="text" type="button">Pause list</button></div>
+      <p class="soft nobody">The simulated buyers have not arrived yet.</p>
+      <div class="people" hidden>
+        <div class="figures num"><div><b class="here"></b><span class="herelabel"></span></div><div><b class="rate"></b><span class="ratelabel"></span></div></div>
+        <div class="split" aria-hidden="true"><i style="--c:var(--held)"></i><i style="--c:var(--calm)"></i><i style="--c:var(--soft)"></i></div>
+        <dl class="key num">
+          <div style="--c:var(--held)"><i></i><dt>Got a unit</dt><dd class="got"></dd></div>
+          <div style="--c:var(--calm)"><i></i><dt>Told to try again</dt><dd class="retry"></dd></div>
+          <div style="--c:var(--soft)"><i></i><dt>Told sold out</dt><dd class="out"></dd></div>
+        </dl>
+        <ol class="feed num"></ol>
+      </div>
+    </section>
+    <details hidden><summary><svg aria-hidden="true"><use href="#i-next"/></svg>See the exact problems</summary><ul></ul></details>
   </article>
 </template>
 
 <script>
 "use strict";
-const cards = new Map();
+const $ = (s, root = document) => root.querySelector(s);
 const number = new Intl.NumberFormat("en");
+const plural = (n, one, many) => `${number.format(n)} ${n === 1 ? one : many}`;
 const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const cards = new Map();
 
 function element(tag, text) {
   const e = document.createElement(tag);
   if (text !== undefined) e.textContent = text;
   return e;
 }
+function set(node, text) { if (node.textContent !== text) node.textContent = text; }
+function icon(svg, name) { const use = svg.firstElementChild; if (use.getAttribute("href") !== name) use.setAttribute("href", name); }
 
-function tile(parent, label, alarm) {
-  const box = element("div"), value = element("b", "0");
-  box.className = "tile";
-  box.append(value, element("span", label));
-  parent.append(box);
-  return n => {
-    value.textContent = number.format(n);
-    if (alarm) { box.classList.toggle("bad", n > 0); box.classList.toggle("ok", n === 0); }
-  };
+// What a sale is called on the page. An unknown one simply keeps its own name.
+const known = [
+  [/naive/, "Naive shop", "Looks at the stock first, then sells."],
+  [/single.row/, "Counter shop", "One counter in the database that every buyer waits for."],
+  [/unit.rows/, "Final design", "One row per unit. Only one buyer can claim it."],
+  [/^x3/, "Chaos sale", "Servers, database and payments fail on purpose while the sale runs."],
+  [/^x4/, "Unreliable payments", "The payment provider loses answers and goes silent."],
+  [/^x6/, "Planted bug", "A bug was put in on purpose, to see that the checks notice it."],
+  [/^smoke/, "Smoke test", "A tiny sale to see that everything works together."],
+];
+function describe(name) {
+  const hit = known.find(([pattern]) => pattern.test(name));
+  return hit ? { title: hit[1], text: hit[2] } : { title: name, text: "" };
 }
 
+const checks = [["oversold", "No unit promised twice", "Units promised twice"], ["double_charged", "Nobody charged twice", "Charged twice"],
+  ["stuck", "No order left hanging", "Orders left hanging"], ["broken", "Stock and orders agree", "Problems in total"]];
+
 function newCard(name) {
-  const root = document.getElementById("card").content.firstElementChild.cloneNode(true);
-  const find = s => root.querySelector(s);
-  find("h2").textContent = name;
-  const stock = find(".stock"), people = find(".people");
-  const card = {
-    root, name, points: [], hover: null,
-    clock: find(".clock"), violations: find(".violations"), canvas: find("canvas"), tip: find(".tip"),
-    crowd: find(".crowd"), nocrowd: find(".nocrowd"), feed: find(".feed"),
-    sold: tile(stock, "Sold"), reserved: tile(stock, "Reserved"), available: tile(stock, "Available"),
-    oversold: tile(stock, "Oversold", true), twice: tile(stock, "Charged twice", true),
-    stuck: tile(stock, "Stuck orders", true), broken: tile(stock, "Violations", true),
-    active: tile(people, "Buyers here now"), rate: tile(people, "Requests per second"),
-    got: tile(people, "Got a unit"), retry: tile(people, "Told to retry"), out: tile(people, "Told sold out"),
-  };
-  card.canvas.addEventListener("pointermove", e => { card.hover = e.offsetX; draw(card); });
-  card.canvas.addEventListener("pointerleave", () => { card.hover = null; draw(card); });
-  document.getElementById("sales").append(root);
+  const root = $("#card").content.firstElementChild.cloneNode(true), find = s => $(s, root), says = describe(name);
+  find("h2").textContent = says.title; find(".who p").textContent = says.text;
+  const card = { root, name, says, find, points: [], hover: null, paused: false, cells: [], seen: "", changed: performance.now() };
+  card.checks = checks.map(([key, good, bad]) => {
+    const li = element("li"), value = element("b"), label = element("span"), box = element("div");
+    box.innerHTML = '<svg aria-hidden="true"><use href="#i-good"/></svg>';
+    const svg = box.firstElementChild;
+    li.append(svg, label, value); find(".checks").append(li);
+    return n => { li.toggleAttribute("data-bad", n > 0); icon(svg, n > 0 ? "#i-bad" : "#i-good"); set(label, n > 0 ? bad : good); set(value, number.format(n)); value.className = "num"; };
+  });
+  const curve = find(".curve"), pause = find(".crowd button");
+  curve.addEventListener("pointermove", e => { card.hover = e.offsetX; drawCurve(card); });
+  curve.addEventListener("pointerleave", () => { card.hover = null; drawCurve(card); });
+  pause.addEventListener("click", () => { card.paused = !card.paused; pause.textContent = card.paused ? "Resume list" : "Pause list"; });
+  $("#sales").append(root);
   return card;
 }
 
-const said = { reserved: "reserved", already_have: "already has", sold_out: "was told: sold out", unavailable: "was told: nothing free right now",
-  busy: "was asked to come back", cancelled: "gave the unit back", paid: "paid", payment_failed: "had the payment declined" };
+const short = text => text.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f-]{22}\b/g, "$1");
+
+function verdict(card, r, age, broken) {
+  const box = card.find(".verdict"), quiet = Math.round((performance.now() - card.changed) / 1000), taken = (r.units.sold ?? 0) + (r.units.reserved ?? 0);
+  let state = "good", name = "#i-good", say = "Every unit has one owner", why = `${number.format(taken)} of ${plural(r.total_units, "unit", "units")} taken, and every check passes.`;
+  const paused = quiet >= 4; // checks stop while the database is away
+  if (paused && broken === 0) {
+    [state, name, say, why] = ["wait", "#i-wait", `No new check for ${quiet} s`, "The numbers below are from the last check. They move again with the next one."];
+  } else if (r.oversold > 0) {
+    let most = null;
+    for (const v of r.violations) for (const s of v.samples ?? []) {
+      const m = /^unit (\d+) is held by (\d+) live orders/.exec(s);
+      if (m && (!most || +m[2] > most[1])) most = [+m[1], +m[2]];
+    }
+    [state, name, say] = ["bad", "#i-bad", `${plural(r.oversold, "unit", "units")} promised to several buyers`];
+    why = most ? `Unit ${number.format(most[0])} alone is held by ${most[1]} orders at once.` : "Only one buyer can receive each of them.";
+  } else if (broken > 0) {
+    [state, name, say, why] = ["bad", "#i-bad", `${plural(broken, "problem", "problems")} found`, "No unit is promised twice, but another rule is broken."];
+  } else if (age < 0) {
+    [state, name, say, why] = ["wait", "#i-wait", "Ready to open", `All ${plural(r.total_units, "unit", "units")} are free.`];
+  }
+  if (paused && broken > 0) why = `As of the last check, ${quiet} s ago.`;
+  box.dataset.state = state; icon($("svg", box), name); set($(".big", box), say); set($(".why", box), why);
+}
+
+const said = { reserved: ["reserved", "--held"], already_have: ["already has", "--held"], paid: ["paid for", "--sold"], sold_out: ["told sold out", "--soft"],
+  unavailable: ["told nothing is free now", "--calm"], busy: ["asked to try again", "--calm"], cancelled: ["gave back", "--calm"], payment_failed: ["payment declined", "--bad"] };
+
+function crowd(card, c) {
+  const find = card.find;
+  if (c) { card.met = true; find(".nobody").hidden = true; find(".people").hidden = false; }
+  find(".crowd button").hidden = !c;
+  set(find(".herelabel"), c ? "buyers here now" : "buyers at last count"); set(find(".ratelabel"), c ? "requests a second" : "requests a second at last count");
+  if (!card.met) set(find(".nobody"), card.age < 0 ? "The simulated buyers arrive when the sale opens." : "Nothing heard from the crowd right now.");
+  if (!c) return; // the simulator has finished or is late, and the page cannot tell which
+  set(find(".here"), number.format(c.active)); set(find(".rate"), number.format(c.per_second));
+  set(find(".got"), number.format(c.got_unit)); set(find(".retry"), number.format(c.told_retry)); set(find(".out"), number.format(c.told_sold));
+  [c.got_unit, c.told_retry, c.told_sold].forEach((n, i) => { find(".split").children[i].style.flexGrow = n; });
+  const key = JSON.stringify([c.got_unit, c.told_retry, c.told_sold, c.samples]);
+  if (key === card.samples || card.paused) return; // the page hears twice as often as the crowd speaks
+  card.samples = key;
+  const feed = find(".feed");
+  for (const e of c.samples ?? []) {
+    const li = element("li"), dot = element("i"), [words, tone] = said[e.outcome] ?? [e.outcome, "--soft"];
+    dot.style.setProperty("--c", `var(${tone})`);
+    li.append(dot, element("span", `Buyer ${e.user.replace(/^u0*/, "")}`), element("span", e.unit ? `${words} unit ${e.unit}` : words));
+    feed.prepend(li);
+  }
+  while (feed.children.length > 5) feed.lastChild.remove();
+}
 
 function update(card, s) {
-  const r = s.report;
-  card.total = r.total_units;
-  const age = Math.round((new Date(r.at) - new Date(r.starts_at)) / 1000);
-  card.clock.textContent = age < 0 ? `opens in ${-age} s` : `open for ${age} s`;
-  card.sold(r.units.sold ?? 0); card.reserved(r.units.reserved ?? 0); card.available(r.units.available ?? 0);
-  card.oversold(r.oversold); card.twice(r.double_charged); card.stuck(r.stuck);
-  const violations = r.violations ?? [];
-  card.broken(violations.reduce((n, v) => n + v.count, 0));
-  card.violations.replaceChildren(...violations.slice(0, 3).map(v => element("li", `${v.invariant}, ${v.check}, ${number.format(v.count)} times. For example: ${v.samples?.[0] ?? ""}`)));
+  const r = s.report, find = card.find, age = Math.round((new Date(r.at) - new Date(r.starts_at)) / 1000);
+  r.violations ??= [];
+  if (r.at !== card.seen) { card.seen = r.at; card.changed = performance.now(); }
+  card.total = r.total_units; card.starts = new Date(r.starts_at).getTime(); card.age = age;
+  const broken = r.violations.reduce((n, v) => n + v.count, 0), sold = r.units.sold ?? 0, held = r.units.reserved ?? 0, free = r.units.available ?? 0;
+  verdict(card, r, age, broken);
+  set(find(".sold"), number.format(sold)); set(find(".held"), number.format(held)); set(find(".free"), number.format(free));
+  set(find(".twice"), number.format(r.oversold)); find(".alarm").hidden = r.oversold === 0;
+  [r.oversold, r.double_charged, r.stuck, broken].forEach((n, i) => card.checks[i](n));
+  const box = find("details"); box.hidden = broken === 0;
+  $("ul", box).replaceChildren(...r.violations.slice(0, 3).map(v => element("li", `${v.check[0].toUpperCase()}${v.check.slice(1)}: ${number.format(v.count)} times. For example, ${short(v.samples?.[0] ?? "")}.`)));
   if (s.points) card.points.push(...s.points);
-  card.crowd.hidden = !s.crowd; card.nocrowd.hidden = !!s.crowd;
-  if (s.crowd) {
-    const c = s.crowd;
-    card.active(c.active); card.rate(c.per_second); card.got(c.got_unit); card.retry(c.told_retry); card.out(c.told_sold);
-    const key = JSON.stringify([c.got_unit, c.told_retry, c.told_sold, c.samples]);
-    if (key !== card.lastSamples) { // the page hears twice as often as the crowd speaks
-      card.lastSamples = key;
-      for (const e of c.samples ?? []) {
-        card.feed.prepend(element("li", `buyer ${e.user.replace(/^u0*/, "")} ${said[e.outcome] ?? e.outcome}${e.unit ? ` unit ${e.unit}` : ""}`));
-      }
-      while (card.feed.children.length > 12) card.feed.lastChild.remove();
-    }
-  }
-  draw(card);
+  crowd(card, s.crowd);
+  fill(card, sold, held, r.oversold);
+  drawCurve(card);
 }
 
-function draw(card) {
-  const canvas = card.canvas, scale = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) {
-    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+// Sizes a canvas to its box and returns a context that counts in CSS pixels.
+function surface(canvas, h) {
+  const scale = devicePixelRatio || 1, w = canvas.clientWidth;
+  if (h) canvas.style.height = `${h}px`; else h = canvas.clientHeight;
+  if (canvas.width !== Math.round(w * scale) || canvas.height !== Math.round(h * scale)) { canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale); }
+  const g = canvas.getContext("2d"); g.setTransform(scale, 0, 0, scale, 0, 0); g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+
+// The stock as a field of squares: sold first, then reserved, then free. Squares lie in this order so
+// that the amounts can be read; they do not stand for particular units.
+function fill(card, sold, held, twice) {
+  const per = Math.max(1, Math.ceil(card.total / 500)), count = Math.ceil(card.total / per), up = n => Math.min(count, Math.ceil(n / per));
+  const a = up(sold), b = up(sold + held), bad = up(twice), now = performance.now();
+  set(card.find(".per"), per === 1 ? "Each square is one unit" : `Each square is ${per} units`);
+  card.find(".map").setAttribute("aria-label", `${sold} sold, ${held} reserved, ${Math.max(0, card.total - sold - held)} free, ${twice} promised to several buyers`);
+  // Promised twice lies over the reserved squares. The naive shop can list such a unit as free, so it may reach further.
+  const from = Math.max(0, Math.min(a, count - bad));
+  for (let i = 0; i < count; i++) {
+    const want = i >= from && i < from + bad ? "--bad" : i < a ? "--sold" : i < b ? "--held" : "--free", cell = card.cells[i];
+    if (!cell) card.cells[i] = { is: want, was: want, at: 0 };
+    else if (cell.is !== want) card.cells[i] = { is: want, was: cell.is, at: now };
   }
-  const g = canvas.getContext("2d");
-  g.setTransform(scale, 0, 0, scale, 0, 0);
-  g.clearRect(0, 0, w, h);
-  g.font = '12px system-ui, "Segoe UI", sans-serif';
-  const left = 52, right = 14, top = 12, bottom = 22, points = card.points;
-  const last = Math.max(30, points.length ? points[points.length - 1][0] : 0), first = Math.min(0, points.length ? points[0][0] : 0);
-  const x = t => left + (t - first) / (last - first) * (w - left - right);
-  const y = n => h - bottom - n / (card.total || 1) * (h - top - bottom);
-  g.fillStyle = color("--ink-2"); g.lineWidth = 1;
+  card.cells.length = count;
+  drawMap(card);
+}
+
+function drawMap(card) {
+  const canvas = card.find(".map"), wide = canvas.clientWidth, n = card.cells.length;
+  if (!wide || !n) return;
+  const columns = n <= 100 ? 20 : wide < 420 ? 25 : 50, step = wide / columns, gap = Math.max(2, step * .18), size = step - gap;
+  const [g] = surface(canvas, Math.ceil(n / columns) * step - gap), paint = {}, now = performance.now();
+  for (const c of ["--sold", "--held", "--free", "--bad", "--card"]) paint[c] = color(c);
+  let moving = false;
+  card.cells.forEach((cell, i) => {
+    const x = (i % columns) * step + gap / 2, y = Math.floor(i / columns) * step, t = calm.matches || document.hidden ? 1 : Math.min(1, (now - cell.at) / 350);
+    const square = c => { g.fillStyle = paint[c]; g.beginPath(); g.roundRect(x, y, size, size, size * .26); g.fill(); };
+    if (t < 1) { moving = true; square(cell.was); g.globalAlpha = t; }
+    square(cell.is);
+    if (cell.is === "--bad") { g.fillStyle = paint["--card"]; g.beginPath(); g.arc(x + size / 2, y + size / 2, size * .16, 0, 7); g.fill(); } // not by colour alone
+    g.globalAlpha = 1;
+  });
+  cancelAnimationFrame(card.frame);
+  if (moving) card.frame = requestAnimationFrame(() => drawMap(card));
+}
+
+function drawCurve(card) {
+  const canvas = card.find(".curve"); if (!canvas.clientWidth) return;
+  const [g, w, h] = surface(canvas), left = 52, right = 6, top = 10, bottom = 28, points = card.points.filter(p => p[0] >= -1);
+  const last = Math.max(30, points.length ? points.at(-1)[0] : 0), x = t => left + Math.max(0, t) / last * (w - left - right), y = n => h - bottom - Math.min(1, n / (card.total || 1)) * (h - top - bottom);
+  g.font = `13px ${color("--text")}`; g.fillStyle = color("--soft"); g.lineWidth = 1;
   for (let i = 0; i <= 2; i++) {
     const n = Math.round((card.total || 0) * i / 2);
-    g.strokeStyle = color(i ? "--grid" : "--axis");
-    g.beginPath(); g.moveTo(left, y(n) + .5); g.lineTo(w - right, y(n) + .5); g.stroke();
-    g.textAlign = "right"; g.fillText(number.format(n), left - 8, y(n) + 4);
+    g.strokeStyle = color("--grid"); g.beginPath(); g.moveTo(left, Math.round(y(n)) + .5); g.lineTo(w - right, Math.round(y(n)) + .5); g.stroke();
+    g.textAlign = "right"; g.fillText(number.format(n), left - 10, y(n) + 4);
   }
-  const step = [10, 15, 30, 60, 120, 300, 600, 1800].find(s => (last - first) / s <= 7) ?? 3600;
-  g.textAlign = "center";
-  for (let t = Math.ceil(first / step) * step; t <= last; t += step) g.fillText(`${t} s`, x(t), h - 5);
-  for (const [column, name] of [[1, "--sold"], [2, "--reserved"]]) {
-    g.strokeStyle = color(name); g.lineWidth = 2; g.lineJoin = "round";
-    g.beginPath();
-    points.forEach((p, i) => i ? g.lineTo(x(p[0]), y(p[column])) : g.moveTo(x(p[0]), y(p[column])));
-    g.stroke();
+  const step = [5, 10, 15, 30, 60, 120, 300, 600, 1800].find(s => last / s <= 6) ?? 3600;
+  for (let t = 0; t <= last; t += step) { g.textAlign = t === 0 ? "left" : x(t) > w - 30 ? "right" : "center"; g.fillText(`${t} s`, x(t), h - 6); }
+  if (points.length > 1) {
+    const area = (low, high, fill) => {
+      g.beginPath(); points.forEach((p, i) => i ? g.lineTo(x(p[0]), y(high(p))) : g.moveTo(x(p[0]), y(high(p))));
+      for (let i = points.length - 1; i >= 0; i--) g.lineTo(x(points[i][0]), y(low(points[i])));
+      g.fillStyle = fill; g.fill();
+    };
+    area(p => p[1], p => p[1] + p[2], color("--held")); area(() => 0, p => p[1], color("--sold"));
   }
-  card.tip.hidden = card.hover === null || !points.length;
-  if (card.tip.hidden) return;
+  // Small marks under the curve: moments at which something was broken.
+  g.fillStyle = color("--bad");
+  for (const t of card.marks ?? []) if (t >= 0 && t <= last) { g.beginPath(); g.roundRect(x(t) - 1.5, h - bottom + 2, 3, 7, 1.5); g.fill(); }
+  const newest = points.at(-1); canvas.setAttribute("aria-label", newest ? `After ${Math.round(newest[0])} s: ${newest[2]} reserved and ${newest[1]} sold of ${card.total}` : "The sale has not opened yet");
+  const tip = card.find(".tip"); tip.hidden = card.hover === null || !points.length;
+  if (tip.hidden) return;
   const near = points.reduce((a, b) => Math.abs(x(b[0]) - card.hover) < Math.abs(x(a[0]) - card.hover) ? b : a);
-  g.strokeStyle = color("--axis"); g.lineWidth = 1;
-  g.beginPath(); g.moveTo(x(near[0]), top); g.lineTo(x(near[0]), h - bottom); g.stroke();
-  for (const [column, name] of [[1, "--sold"], [2, "--reserved"]]) {
-    g.beginPath(); g.arc(x(near[0]), y(near[column]), 5, 0, 7);
-    g.fillStyle = color(name); g.fill(); g.strokeStyle = color("--surface"); g.lineWidth = 2; g.stroke();
-  }
-  card.tip.textContent = `${Math.round(near[0])} s: ${number.format(near[1])} sold, ${number.format(near[2])} reserved`;
-  card.tip.style.left = Math.min(Math.max(0, x(near[0]) + 10), w - card.tip.offsetWidth) + "px";
+  g.strokeStyle = color("--ink"); g.beginPath(); g.moveTo(Math.round(x(near[0])) + .5, top); g.lineTo(Math.round(x(near[0])) + .5, h - bottom); g.stroke();
+  tip.textContent = `${Math.round(near[0])} s: ${number.format(near[2])} reserved, ${number.format(near[1])} sold`;
+  tip.style.left = `${Math.min(Math.max(0, x(near[0]) + 10), w - tip.offsetWidth)}px`;
 }
 
-let newest = 0;
-function showEvents(events) {
-  const box = document.getElementById("events"), list = box.querySelector("ol");
-  box.hidden = events.length === 0;
+// Turns what the test bench reports into plain words, and joins each break with its repair.
+const parts = { shop: "Shop server", worker: "Background worker" }, services = { postgres: "Database", redis: "Redis cache", payfake: "Payment provider" };
+function plainEvents(events) {
+  const rows = [], open = new Map(), at = e => new Date(e.at).getTime();
+  const begin = (key, e, text) => { const row = { at: at(e), text, state: "down now", now: true }; rows.push(row); open.set(key, row); };
+  const end = (key, e) => { const row = open.get(key); if (!row) return; row.now = false; row.state = `back after ${Math.max(1, Math.round((at(e) - row.at) / 1000))} s`; open.delete(key); };
   for (const e of events) {
-    if (e.n <= newest) continue;
-    newest = e.n;
-    const li = element("li"), at = new Date(e.at), when = element("time", at.toLocaleTimeString());
-    when.dateTime = at.toISOString();
-    li.append(when, e.text);
-    list.prepend(li);
+    let m;
+    if ((m = /^killed \S*?(shop|worker)-(\d+)$/.exec(e.text))) begin(m[1] + m[2], e, `${parts[m[1]]} ${m[2]} killed`);
+    else if ((m = /^started \S*?(shop|worker)-(\d+) again$/.exec(e.text))) end(m[1] + m[2], e);
+    else if ((m = /^network to (\w+): (\w+)/.exec(e.text))) begin("net" + m[1], e, `Connection to the ${(services[m[1]] ?? m[1]).toLowerCase()} ${m[2] === "latency" ? "slowed down" : "disturbed"}`);
+    else if ((m = /^network to (\w+) is normal again$/.exec(e.text))) end("net" + m[1], e);
+    else if (e.text === "payfake map[outage:true]") begin("pay", e, "Payment provider went silent");
+    else if (e.text === "payfake map[outage:false]") end("pay", e);
+    else if ((m = /^restarted (\w+)$/.exec(e.text))) rows.push({ at: at(e), text: `${services[m[1]] ?? m[1]} restarted`, state: "" });
+    else rows.push({ at: at(e), text: e.text, state: "" });
   }
-  while (list.children.length > 40) list.lastChild.remove();
+  return rows;
 }
 
-const link = document.getElementById("link");
+let lastEvents = "";
+function showEvents(events, sales) {
+  const first = sales[0], rows = first ? plainEvents(events.filter(e => new Date(e.at).getTime() >= first.starts - 60000)) : [];
+  $("#chaos").hidden = rows.length === 0;
+  for (const card of sales) card.marks = rows.map(r => (r.at - card.starts) / 1000);
+  const key = JSON.stringify(rows); if (key === lastEvents) return;
+  lastEvents = key;
+  const down = rows.filter(r => r.now).length;
+  set($("#chaos .head .soft"), down ? `${down} down right now` : "Everything is running again");
+  $("#chaos ol").replaceChildren(...rows.toReversed().map(r => {
+    const li = element("li"), when = element("time", `${Math.round((r.at - first.starts) / 1000)} s`), state = element("span", r.state);
+    when.className = "soft num"; when.dateTime = new Date(r.at).toISOString(); state.className = "state num"; li.toggleAttribute("data-now", !!r.now);
+    li.append(when, element("span", r.text), state); return li;
+  }));
+}
+
+function frame(list) {
+  const intro = $("#intro"), pair = list.length > 1, first = list[0];
+  $("#none").hidden = list.length > 0; intro.hidden = list.length === 0;
+  $("#sales").className = `wrap ${pair ? "pair" : "solo"}`;
+  if (!first) return;
+  const together = list.every(c => Math.abs(c.starts - first.starts) < 5000), same = list.every(c => c.total === first.total);
+  const duel = list.length === 2 && together && same;
+  set($("h1", intro), pair ? (duel ? "Two shops, the same crowd" : `${list.length} sales at once`) : first.says.title);
+  set($("p", intro), pair ? (duel ? `Both sell ${plural(first.total, "unit", "units")} to equal crowds, from the same second. Watch which one keeps its promises.` : "Each card is one sale.") : first.says.text);
+  const time = age => age < 0 ? ["Opens in", `${-age} s`] : ["Open for", age < 120 ? `${age} s` : `${Math.floor(age / 60)} min ${age % 60} s`];
+  $(".clock", intro).hidden = !together;
+  const [label, value] = time(first.age); set($(".clock .soft", intro), label); set($(".clock .big", intro), value);
+  for (const c of list) set(c.find(".own"), together ? "" : time(c.age).join(" ").toLowerCase());
+}
+
+const link = $("#link");
+function connection(state, text) { link.dataset.state = state; set(link, text); }
 const source = new EventSource("stream");
-source.onerror = () => { link.textContent = "connection lost, numbers are old"; link.className = "lost"; };
+source.onerror = () => connection("lost", "Connection lost, trying again");
 source.onmessage = message => {
   const data = JSON.parse(message.data);
-  link.textContent = "live"; link.className = "";
-  if (data.first) { // a new connection sends everything again
-    cards.forEach(c => c.root.remove()); cards.clear();
-    newest = 0; document.querySelector("#events ol").replaceChildren();
-  }
+  connection("live", "Live");
+  if (data.first) { cards.forEach(c => c.root.remove()); cards.clear(); lastEvents = ""; } // a new connection sends everything again
   const names = Object.keys(data.sales).sort();
+  for (const [name, card] of cards) if (!names.includes(name)) { card.root.remove(); cards.delete(name); }
   for (const name of names) {
     if (!cards.has(name)) cards.set(name, newCard(name));
-    update(cards.get(name), data.sales[name]);
+    const s = data.sales[name], card = cards.get(name);
+    card.starts = new Date(s.report.starts_at).getTime(); card.total = s.report.total_units; card.age = Math.round((new Date(s.report.at) - card.starts) / 1000);
   }
-  for (const [name, card] of cards) if (!names.includes(name)) { card.root.remove(); cards.delete(name); }
-  document.getElementById("empty").hidden = names.length > 0;
-  showEvents(data.events);
+  const list = names.map(n => cards.get(n));
+  frame(list); showEvents(data.events ?? [], list); // the layout first, so that the drawings get their true size
+  for (const name of names) update(cards.get(name), data.sales[name]);
 };
-addEventListener("resize", () => cards.forEach(draw));
+
+const redraw = () => cards.forEach(c => { drawMap(c); drawCurve(c); });
+addEventListener("resize", redraw);
+document.addEventListener("visibilitychange", redraw);
+
+const dark = matchMedia("(prefers-color-scheme: dark)"), button = $("#theme");
+const isDark = () => (document.documentElement.dataset.theme ?? (dark.matches ? "dark" : "light")) === "dark";
+function themed() {
+  const words = isDark() ? "Use the light theme" : "Use the dark theme";
+  button.setAttribute("aria-label", words); button.title = words; $('meta[name="theme-color"]').content = color("--page"); redraw();
+}
+button.addEventListener("click", () => {
+  const next = isDark() ? "light" : "dark"; document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch { /* storage can be blocked */ }
+  themed();
+});
+dark.addEventListener("change", themed); themed();
+
+for (const copy of document.querySelectorAll(".copy")) copy.addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("code", copy.parentElement).textContent); copy.textContent = "Copied"; } catch { copy.textContent = "Select it"; }
+  setTimeout(() => { copy.textContent = "Copy"; }, 1800);
+});
+{ // the picture of the empty page
+  const field = $(".field"); let squares = "";
+  for (let i = 0; i < 96; i++) squares += `<rect x="${i % 12 * 40 + 4}" y="${Math.floor(i / 12) * 37.5 + 3}" width="32" height="32" rx="8" fill="var(${i < 27 ? "--sold" : i < 58 ? "--held" : "--free"})"/>`;
+  field.innerHTML = squares;
+}
 </script>
 </body>
 </html>
