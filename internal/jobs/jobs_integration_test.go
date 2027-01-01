@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +108,51 @@ func TestBrokenOrdersDoNotBlockTheOthers(t *testing.T) {
 	}
 	if left != broken || free != units-broken {
 		t.Errorf("%d orders are left and %d units are free, want %d and %d", left, free, broken, units-broken)
+	}
+}
+
+// The sweeper starts while a checkout that was in time is not committed yet. The planted bug then frees the
+// unit of a live order, and the audit must say so.
+func TestSweepDuringACheckout(t *testing.T) {
+	sweeps := map[string]func(*db.DB) (int, error){
+		"correct": func(d *db.DB) (int, error) { return jobs.ExpireHolds(d, inventory.Options{})(ctx) },
+		"bug":     func(d *db.DB) (int, error) { return jobs.ExpireWithoutLock(ctx, d) },
+	}
+	for name, sweep := range sweeps {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := testdb.New(t)
+			sale := fillSale(t, d, sales.UnitRows, 1, time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
+			checkout, err := d.Pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = checkout.Rollback(ctx) }()
+			if _, err := checkout.Exec(ctx, `UPDATE orders SET status = 'payment_pending', payment_deadline = now() + interval '1 hour'`); err != nil {
+				t.Fatal(err)
+			}
+			swept := make(chan error, 1)
+			go func() {
+				_, err := sweep(d)
+				swept <- err
+			}()
+			time.Sleep(300 * time.Millisecond) // the bug waits for the order, after it has freed the unit
+			if err := checkout.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-swept; err != nil {
+				t.Fatal(err)
+			}
+			r, err := audit.Live(ctx, d, sale.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			noticed := slices.ContainsFunc(r.Violations, func(v audit.Violation) bool { return v.Invariant == "I2" })
+			if noticed != (name == "bug") || (name == "correct" && len(r.Violations) != 0) {
+				t.Errorf("violations = %+v", r.Violations)
+			}
+		})
 	}
 }
 

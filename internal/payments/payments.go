@@ -82,6 +82,11 @@ func (s *Service) Begin(ctx context.Context, tx pgx.Tx, order orders.Order) (Out
 		_, err := s.move(ctx, tx, order, orders.HoldExpired)
 		return TooLate, err
 	}
+	if bugs.Enabled(bugs.SweeperNoLock) {
+		if err := slowCheckout(ctx, tx); err != nil {
+			return 0, err
+		}
+	}
 	if _, err := s.move(ctx, tx, order, orders.Checkout); err != nil {
 		return 0, err
 	}

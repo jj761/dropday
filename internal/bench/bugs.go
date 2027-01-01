@@ -119,6 +119,9 @@ func (r *Runner) bugInSale(ctx context.Context, spec Spec, bug Bug) (map[string]
 	maps.Copy(settings, bug.Payfake)
 	spec.Payfake = settings
 	spec.Actions = append(slices.Clone(spec.Actions), bug.Actions...)
+	if bug.HoldSeconds > 0 {
+		spec.Sale.ReservationTTLSeconds = bug.HoldSeconds
+	}
 	spec.settle = r.settleBroken
 	res, _, err := r.Run(ctx, spec)
 	// Its orders may be stuck, and would then keep the next shop from settling.

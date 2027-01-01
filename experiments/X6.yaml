@@ -28,7 +28,9 @@ bugs:
   - { name: idempotency_off, caught_by: [I2, I3, I7] }
   - { name: random_provider_key, caught_by: [I4] }
   - { name: webhook_no_dedupe, caught_by: [I4, I6] }
-  - { name: sweeper_no_lock, caught_by: [I1, I2] }
+  # Only a checkout in the last moment of a hold can show this one. Buyers think for up to 12 s and most
+  # of them pay after 4 to 8 s, so a hold of 7 s ends in the middle of that.
+  - { name: sweeper_no_lock, caught_by: [I1, I2], reservation_ttl_seconds: 7 }
   - name: refund_skip
     caught_by: [I4]
     actions:

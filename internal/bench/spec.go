@@ -67,6 +67,8 @@ type Bug struct {
 	Payfake  map[string]any `yaml:"payfake"` // replaces the settings that it names
 	Lin      string         `yaml:"lin"`     // use this order-checker experiment instead of a sale
 	Actions  []Action       `yaml:"actions"` // in addition to those of the experiment
+	// HoldSeconds replaces how long a unit is held, for a bug that only shows when a hold runs out.
+	HoldSeconds float64 `yaml:"reservation_ttl_seconds"`
 }
 
 // Kinds of experiments.
