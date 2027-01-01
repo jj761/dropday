@@ -10,14 +10,14 @@
     color-scheme: light;
     --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink-2: #666666;
     --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,.1);
-    --sold: #257de0; --reserved: #f47230; --good: #006c10; --critical: #dc3c3d;
+    --sold: #257de0; --reserved: #ec6520; --good: #006c10; --critical: #d23233; --alarm: #d23233;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       color-scheme: dark;
       --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink-2: #9c9c9c;
       --grid: #303030; --axis: #474747; --border: rgba(255,255,255,.1);
-      --sold: #338ced; --reserved: #e76624; --good: #53c556; --critical: #dc3c3d;
+      --sold: #338ced; --reserved: #e76624; --good: #53c556; --critical: #dc3c3d; --alarm: #d23233;
     }
   }
   * { box-sizing: border-box; margin: 0; }
@@ -32,15 +32,16 @@
   h2 { font-size: 22px; overflow-wrap: anywhere; }
   h3 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 18px 0 8px; }
   .clock { color: var(--ink-2); white-space: nowrap; }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; }
-  .tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
-  .tile b { display: block; font-size: 34px; line-height: 1.15; font-weight: 650; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 10px; }
+  .tile { position: relative; border: 1px solid var(--border); border-radius: 8px; padding: 10px; min-width: 0; }
+  .tile b { display: block; font-size: 30px; line-height: 1.15; font-weight: 650; }
   .crowd .tile b { font-size: 26px; }
   .tile span { color: var(--ink-2); font-size: 14px; }
-  .tile.ok b::after { content: " ✓"; font-size: 20px; color: var(--good); }
-  .tile.bad { background: var(--critical); border-color: var(--critical); }
+  .tile.ok::after, .tile.bad::after { position: absolute; top: 4px; right: 8px; font-size: 15px; }
+  .tile.ok::after { content: "✓"; color: var(--good); }
+  .tile.bad { background: var(--alarm); border-color: var(--alarm); }
   .tile.bad b, .tile.bad span { color: #fff; }
-  .tile.bad b::after { content: " ✕"; font-size: 20px; }
+  .tile.bad::after { content: "✕"; color: #fff; }
   .violations { margin-top: 10px; padding: 0; list-style: none; font-size: 14px; }
   .violations li { border-left: 3px solid var(--critical); padding: 2px 0 2px 10px; margin-top: 6px; overflow-wrap: anywhere; }
   .legend { display: flex; gap: 16px; color: var(--ink-2); font-size: 14px; }
