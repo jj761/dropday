@@ -61,23 +61,88 @@ The video is drawn from two recorded sales with the real dashboard. It is also [
 
 ## The dashboard
 
-In this sale one square is one unit. Red appears only when something is wrong. The page follows the light or dark setting of your system.
+One page shows everything while it happens. Red appears only when something is wrong. The pictures are drawn from two recorded sales, and a click opens them in full size.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/media/two-shops-dark.png">
   <img alt="Two shops side by side after 29 seconds. Left: 129 units promised to several buyers. Right: every unit has one owner." src="docs/media/two-shops-light.png">
 </picture>
 
-**The chaos sale.** Every kill, restart and outage is listed and marked in red below the chart. Servers and connections that went away show how long they took to come back.
+### Before the sale
+
+Both shops wait with 500 free units. They open in the same second, for crowds of the same size.
+
+![Two shops that are ready to open in 6 seconds, with all 500 units free](docs/media/before.png)
+
+### How the naive shop goes wrong
+
+Every red square is a unit that several buyers were promised. The shop still lists most of its stock as free.
+
+| After 3 seconds | After 7 seconds | After 33 seconds |
+|:---:|:---:|:---:|
+| ![11 units promised to several buyers](docs/media/naive-3s.png) | ![29 units promised to several buyers](docs/media/naive-7s.png) | ![124 units promised to several buyers](docs/media/naive-33s.png) |
+
+### Both shops in full, at the same second
+
+<table>
+<tr><th>The naive shop</th><th>The final design</th></tr>
+<tr>
+<td width="50%" valign="top" align="center"><img alt="The naive shop with all its parts: 129 units promised to several buyers, 789 problems, and two of them explained" src="docs/media/naive-card.png"></td>
+<td width="50%" valign="top" align="center"><img alt="The final design with all its parts: 500 of 500 units taken, and every check passes" src="docs/media/final-card.png"></td>
+</tr>
+</table>
+
+| Part | What it tells you |
+|---|---|
+| The line on top | The answer in one sentence: does every unit have one owner? |
+| Stock | One square for each unit, or for 20 units in a large sale |
+| Checks | What the auditor found in its last look, about once a second |
+| Units taken over time | Reserved and sold units since the opening |
+| Live crowd | How many buyers are there, what they were told, and the latest answers |
+| See the exact problems | Which unit and which orders are wrong. It is there only if something is |
+
+### The chaos sale
+
+Here 10,000 units are sold while servers, network, cache, payments and the database fail on purpose.
 
 ![The chaos sale after about a minute: units taken over time, the live crowd, and a list of what was broken on purpose](docs/media/chaos.png)
 
 <table>
 <tr>
-<td width="72%" valign="top"><b>When the database is away</b>, the page says how old its numbers are.<br><br><img alt="The banner reads: No new check for 27 s" src="docs/media/quiet.png"></td>
-<td width="28%" valign="top"><b>On a phone</b><br><br><img alt="The dashboard on a phone" src="docs/media/phone.png"></td>
+<td width="58%" valign="top"><b>The chart</b> has a small red mark for each break. Point at it to read the numbers of that second.<br><br><img alt="Units taken over time. The pointer shows 55 seconds: 7,162 reserved, 468 sold" src="docs/media/chaos-curve.png"></td>
+<td width="42%" valign="top"><b>The crowd</b> with its latest answers.<br><br><img alt="7,511 buyers here now, 2,242 requests a second, and the last five answers" src="docs/media/chaos-crowd.png"></td>
 </tr>
 </table>
+
+**The database is away.** The page does not pretend to know more than it does. It says how old its numbers are.
+
+![The banner reads: No new check for 27 s](docs/media/quiet.png)
+
+**Everything that was broken,** and how long each server and connection took to come back.
+
+![18 breaks between second 11 and second 120: killed servers and workers, a slow database connection, restarts of the cache and the database, and a silent payment provider](docs/media/chaos-breaks.png)
+
+**After the sale.** No unit is on hold any more, and every check still passes.
+
+![Six minutes after the opening: 1,396 units sold, none reserved, 8,604 free, every check passes](docs/media/chaos-end.png)
+
+### Dark, small and empty
+
+The page follows the light or dark setting of your system, and a button switches it.
+
+![The chaos sale in the dark theme](docs/media/chaos-dark.png)
+
+<table>
+<tr><th>On a phone</th><th>The list of breaks on a phone</th></tr>
+<tr>
+<td width="50%" valign="top" align="center"><img alt="The naive shop on a phone" src="docs/media/phone.png" width="320"></td>
+<td width="50%" valign="top" align="center"><img alt="What was broken on purpose, on a phone" src="docs/media/phone-breaks.png" width="320"></td>
+</tr>
+</table>
+
+Without a sale, the page says how to start one.
+
+![No sale is running. The page offers the two commands to start one](docs/media/no-sale.png)
 
 ## The problem
 
@@ -138,6 +203,18 @@ Every number here comes from a recorded run in [results](results). Runs in which
 - The final design made 276 reservations per second in the first 30 seconds, the counter row 75.
 - In the chaos sale, 532 audits found nothing wrong, and nobody was charged twice. 148 payments that came too late were sent back.
 - On one laptop most requests are still told to come back in a moment: 68.5 % for the final design in X1, 94.1 % for the counter row. Each sale was measured once, and the speeds only compare the designs with each other.
+
+### Every run as a chart
+
+In the charts over time, green is free, blue is reserved, and red counts the units that several buyers hold at once.
+
+| The naive shop | One counter that everybody locks |
+|:---:|:---:|
+| ![X1-naive: the red line climbs to 946](results/X1-naive/units.png) | ![X1-single_row: the red line stays at zero](results/X1-single_row/units.png) |
+| **The final design** | **Contention, by number of workers** |
+| ![X1-unit_rows: all units are taken, and the red line stays at zero](results/X1-unit_rows/units.png) | ![X2: reservations per second for 8 to 256 workers](results/X2/claims.png) |
+| **The chaos sale** | **Payments that fail and go silent** |
+| ![X3: the red line stays at zero](results/X3/units.png) | ![X4: 2,000 units, and the red line stays at zero](results/X4/units.png) |
 
 <details>
 <summary><b>All tables</b>: sales, order check, contention and planted bugs</summary>
