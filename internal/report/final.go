@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,14 +181,38 @@ func headline(file string, runs map[string]string) (missing []string, err error)
 func newPlot(title, x, y string) *plot.Plot {
 	p := plot.New()
 	p.Title.Text, p.X.Label.Text, p.Y.Label.Text = title, x, y
-	p.Title.Padding = vg.Points(8)
+	p.Title.Padding, p.Legend.Padding = vg.Points(8), vg.Points(3)
 	p.Y.Min = 0
+	p.X.Tick.Marker, p.Y.Tick.Marker = wholeTicks{}, wholeTicks{}
+	for _, style := range []*draw.TextStyle{&p.Title.TextStyle, &p.X.Label.TextStyle, &p.Y.Label.TextStyle, &p.X.Tick.Label, &p.Y.Tick.Label, &p.Legend.TextStyle} {
+		style.Font.Variant = "Sans"
+	}
 	p.Add(plotter.NewGrid())
 	return p
 }
 
+// wholeTicks writes 250 and not 250.00, since everything here is counted.
+type wholeTicks struct{}
+
+func (wholeTicks) Ticks(from, to float64) []plot.Tick {
+	ticks := plot.DefaultTicks{}.Ticks(from, to)
+	for i, t := range ticks {
+		if t.Label == "" {
+			continue
+		}
+		ticks[i].Label = ""
+		if t.Value == math.Trunc(t.Value) {
+			ticks[i].Label = strconv.FormatFloat(t.Value, 'f', 0, 64)
+		}
+	}
+	return ticks
+}
+
+// roomForLegend keeps the lines below the legend at the top.
+func roomForLegend(p *plot.Plot) { p.Y.Max *= 1.3 }
+
 func oversoldPlot(naive, unitRows string) (*plot.Plot, error) {
-	p := newPlot("Units sold to more than one buyer", "seconds since the sale opened", "units")
+	p := newPlot("X1: units promised to more than one buyer", "seconds since the sale opened", "units")
 	p.Legend.Top, p.Legend.Left = true, true
 	for i, line := range []struct{ name, dir string }{{"naive", naive}, {"unit_rows (final design)", unitRows}} {
 		timeline, err := readTimeline(line.dir)
@@ -206,11 +231,12 @@ func oversoldPlot(naive, unitRows string) (*plot.Plot, error) {
 		p.Add(l)
 		p.Legend.Add(line.name, l)
 	}
+	roomForLegend(p)
 	return p, nil
 }
 
 func chaosPlot(dir string) (*plot.Plot, error) {
-	p := newPlot("X3: broken invariants while the shop is being broken", "seconds since the sale opened", "violations found by the audit")
+	p := newPlot("X3: violations while things are broken on purpose", "seconds since the sale opened", "violations found by the audit")
 	timeline, err := readTimeline(dir)
 	if err != nil {
 		return nil, err
@@ -231,20 +257,33 @@ func chaosPlot(dir string) (*plot.Plot, error) {
 	if err != nil {
 		return nil, err
 	}
-	marks, err := plotter.NewScatter(events)
-	if err != nil {
-		return nil, err
+	p.Y.Max = max(highest(points), 5)
+	// Lines from top to bottom, because a mark at some height would look like a number of violations.
+	var mark *plotter.Line
+	for _, at := range events {
+		if mark, err = plotter.NewLine(plotter.XYs{{X: at, Y: 0}, {X: at, Y: p.Y.Max}}); err != nil {
+			return nil, err
+		}
+		mark.Color, mark.Width = palette[1], vg.Points(1)
+		p.Add(mark)
 	}
-	marks.Color, marks.Shape, marks.Radius = palette[1], draw.TriangleGlyph{}, vg.Points(5)
-	p.Add(line, marks)
+	p.Add(line)
 	p.Legend.Top = true
-	p.Legend.Add("violations", line)
-	p.Legend.Add("a server killed, a database restarted, the network slowed, ...", marks)
-	p.Y.Max = max(p.Y.Max, 5)
+	p.Legend.Add("violations found", line)
+	if mark != nil {
+		p.Legend.Add("a server killed, a database restarted, the network slowed, ...", mark)
+	}
+	roomForLegend(p)
 	return p, nil
 }
 
-func readEvents(dir string) (plotter.XYs, error) {
+func highest(points plotter.XYs) float64 {
+	_, _, _, top := plotter.XYRange(points)
+	return top
+}
+
+// readEvents returns the seconds at which something was broken. Repairs are left out.
+func readEvents(dir string) ([]float64, error) {
 	f, err := os.Open(filepath.Join(filepath.Clean(dir), "events.csv"))
 	if err != nil {
 		return nil, err
@@ -254,14 +293,14 @@ func readEvents(dir string) (plotter.XYs, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out plotter.XYs
+	var out []float64
 	for _, row := range rows[min(1, len(rows)):] {
 		at, err := strconv.ParseFloat(row[0], 64)
 		if err != nil {
 			return nil, err
 		}
 		if !strings.Contains(row[1], "again") && !strings.Contains(row[1], "outage:false") {
-			out = append(out, plotter.XY{X: at, Y: 1})
+			out = append(out, at)
 		}
 	}
 	return out, nil
@@ -273,7 +312,7 @@ func moneyPlot(dir string) (*plot.Plot, error) {
 		return nil, err
 	}
 	p := newPlot("X3: what happened to the money", "", "orders")
-	names := []string{"paid", "late payment refunded", "lost webhook recovered", "lost answer recovered", "charged twice"}
+	names := []string{"paid", "late payment\nrefunded", "lost webhook\nrecovered", "lost answer\nrecovered", "charged twice"}
 	values := plotter.Values{float64(r.Paid), float64(r.Recovery.Refunds), float64(r.Recovery.DroppedWebhooks), float64(r.Recovery.AmbiguousCreates), float64(r.DoubleCharged)}
 	bars, err := plotter.NewBarChart(values, vg.Points(36))
 	if err != nil {
@@ -288,9 +327,13 @@ func moneyPlot(dir string) (*plot.Plot, error) {
 	if err != nil {
 		return nil, err
 	}
-	numbers.Offset = vg.Point{X: vg.Points(-6), Y: vg.Points(4)}
+	numbers.Offset.Y = vg.Points(4)
+	for i := range numbers.TextStyle {
+		numbers.TextStyle[i].XAlign, numbers.TextStyle[i].Font.Variant = draw.XCenter, "Sans"
+	}
 	p.Add(bars, numbers)
 	p.NominalX(names...)
+	p.X.Min, p.X.Max = -0.5, float64(len(names))-0.5
 	p.Y.Max *= 1.1
 	return p, nil
 }

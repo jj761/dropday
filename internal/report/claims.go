@@ -97,6 +97,7 @@ func (c Claims) plot() (*plot.Plot, error) {
 		p.Legend.Add(l.Name, line, dots)
 	}
 	p.X.Tick.Marker = ticks
+	roomForLegend(p)
 	return p, nil
 }
 
