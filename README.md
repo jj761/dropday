@@ -106,8 +106,8 @@ flowchart LR
   net --> pay[Payment provider<br>misbehaves on purpose]
   pay -- webhooks --> lb
   worker --> mail[Mail service]
-  auditor[Auditor] -. reads .-> pg
-  auditor -. reads .-> pay
+  pg -. read by .-> auditor[Auditor]
+  pay -. read by .-> auditor
   auditor --> page([Dashboard])
 ```
 
