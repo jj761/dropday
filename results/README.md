@@ -34,4 +34,14 @@
 | unit_rows, everyone starts at unit 1 | 128 | 292 | 324 ms |
 | unit_rows, everyone starts at unit 1 | 256 | 284 | 581 ms |
 
-No valid run yet: X6.
+| Planted bug (X6) | Noticed by |
+|---|---|
+| none | nobody, as it should be |
+| no_skip_locked_check | I2, I4, I5, I7 |
+| idempotency_off | I7 |
+| random_provider_key | I4, I5, I7 |
+| webhook_no_dedupe | I6 |
+| sweeper_no_lock | I2, I4, I5, I7 |
+| refund_skip | I4 |
+| outbox_after_commit | I6 |
+| soldout_on_skip | I8 |
