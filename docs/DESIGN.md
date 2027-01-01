@@ -4,7 +4,7 @@ Each entry says what was chosen, what else was possible, and why.
 
 ## One row per unit, claimed with SKIP LOCKED
 **Instead of:** a counter in one row, or a counter in Redis.
-A counter row is correct, but every buyer waits for the same lock. With one row per unit, a buyer skips rows that somebody else is claiming. Two transactions can never hold the same row, so overselling is impossible by construction. Buyers start their search at a random unit, so that they rarely meet. In X2 this made no measurable difference: with everyone starting at unit 1 the shop was as fast, because `SKIP LOCKED` passes over locked rows cheaply. It does no harm, so it stays.
+A counter row is correct, but every buyer waits for the same lock. With one row per unit, a buyer skips rows that somebody else is claiming. Two transactions can never hold the same row, so overselling is impossible by construction. Buyers start their search at a random unit, so that they rarely meet. In X2 this made no measurable difference: with everyone starting at unit 1 the shop was as fast, probably because `SKIP LOCKED` passes over locked rows cheaply. It does no harm, so it stays.
 
 A counter in Redis is fast, but the order still has to be stored in Postgres. If a process dies between the two, a unit is lost or sold twice.
 

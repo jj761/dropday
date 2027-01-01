@@ -114,7 +114,7 @@ task demo        # the naive shop and the real one side by side, with the same c
 Watch "oversold" climb on one side and stay at zero on the other. Then:
 
 ```
-task smoke            # a tiny sale with an audit, about two minutes
+task smoke            # a tiny sale with an audit, four to seven minutes
 task bench -- X3      # the chaos sale; add --scale-users 0.03 on a laptop
 task down
 ```
@@ -131,6 +131,13 @@ Tests: `task check` needs no database. `task test:integration` needs `task up`.
 - Everything was measured on one laptop that ran the crowd, the shop and the database together, so the speeds compare designs with each other and say little about real servers.
 - There are no real logins, payments or mails.
 
-## What could come next
+## Roadmap
 
-A waiting room in front of the shop, which lets in only as many buyers as it can serve.
+Nothing here is started. The order is by how much it would help.
+
+1. **A waiting room** in front of the shop, which lets in only as many buyers as it can serve. In the unit_rows run of X1, 68.5 % of the requests were told to come back in a moment.
+2. **Measure on separate machines,** with the crowd, the shop and the database apart, each experiment several times, and the 500,000 buyers that the experiments are written for.
+3. **Find the limit of one Postgres.** In X2 it used all of the processor time it was given. The next question is what a reservation spends that time on.
+4. **Several Postgres servers,** with each sale on one of them.
+5. **More than one unit per person.** The sale already has a field for the limit, but only 1 is accepted.
+6. **An order check that includes payments.** It covers reserving and cancelling so far.
