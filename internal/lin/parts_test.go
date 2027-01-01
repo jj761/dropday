@@ -88,6 +88,28 @@ func TestPartsAgreeWithTheFullSearch(t *testing.T) {
 	}
 }
 
+// Each unit was taken at some moment while the buyer waited, but never both at once.
+func TestUnitsTakenInTurnAreNotSoldOut(t *testing.T) {
+	op := func(outcome string, user, unit int, call, answer int64) porcupine.Operation {
+		return porcupine.Operation{ClientId: user, Input: operation{Outcome: outcome, User: user, Name: "buyer", Unit: unit}, Call: call, Output: outcome, Return: answer}
+	}
+	ops := func(secondReserve int64) []porcupine.Operation {
+		return []porcupine.Operation{
+			op(history.Reserved, 1, 1, 0, 10), op(history.Cancelled, 1, 1, 80, 100),
+			op(history.Reserved, 2, 2, secondReserve, 210), op(history.SoldOut, 3, 0, 50, 250),
+		}
+	}
+	for call, want := range map[int64]bool{101: false, 100: true, 90: true} {
+		v, err := Check(ops(call), 2, time.Second, "")
+		if err != nil || !v.Finished || v.Linearizable != want || (!want && v.Method != "parts") || (v.Why == "") != want {
+			t.Errorf("second reserve sent at %d: %+v, %v", call, v, err)
+		}
+		if full := porcupine.CheckOperations(model(2), ops(call)); full != want {
+			t.Errorf("second reserve sent at %d: the full search says %v", call, full)
+		}
+	}
+}
+
 // The size of the real experiment. There are fewer buyers than units, so nobody is told "sold out", as in the
 // experiment, where units are held but never paid for.
 func TestLargeHistoryIsQuick(t *testing.T) {

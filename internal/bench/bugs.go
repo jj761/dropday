@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -108,7 +109,7 @@ func (r *Runner) bugInOrder(ctx context.Context, spec Spec, bug Bug) (map[string
 	}
 	found := map[string]string{}
 	if res.Lin.Finished && !res.Lin.Linearizable {
-		found["I8"] = "no order of the requests explains the answers"
+		found["I8"] = cmp.Or(res.Lin.Why, "no order of the requests explains the answers")
 	}
 	return found, nil
 }

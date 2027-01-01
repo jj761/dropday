@@ -243,6 +243,7 @@ type Verdict struct {
 	Finished     bool    `json:"finished"` // false if the search took too long, which proves nothing
 	Seconds      float64 `json:"seconds"`
 	Method       string  `json:"method"` // "parts" or "full search", see parts.go
+	Why          string  `json:"why,omitempty"`
 }
 
 // Check searches for an order of the operations that explains every answer. If htmlFile is not empty,
@@ -251,7 +252,7 @@ func Check(ops []porcupine.Operation, units int, limit time.Duration, htmlFile s
 	started := time.Now()
 	result, p, info := checkParts(ops, units, limit/2)
 	m := p.model()
-	v := Verdict{Method: "parts"}
+	v := Verdict{Method: "parts", Why: p.why}
 	if result == porcupine.Unknown {
 		m, v.Method = model(units), "full search"
 		result, info = porcupine.CheckOperationsVerbose(m, ops, limit/2)
