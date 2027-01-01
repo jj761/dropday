@@ -10,9 +10,9 @@
 
 A flash sale puts a few thousand units in front of a huge crowd in the same second. Drop Day is the backend for such a sale, written in Go on top of Postgres. It comes with a simulated crowd, a payment provider that misbehaves, servers that get killed in the middle of the sale, and an auditor that checks every second whether anything was oversold, charged twice or lost.
 
-[![Two shops sell to the same crowd. The naive one promises more and more units to several buyers, the final design none.](docs/media/preview.gif)](docs/media/dropday-demo.mp4)
+[![Two shops sell to the same crowd. The naive one promises more and more units to several buyers, the final design none.](docs/media/preview.gif)](#video-walkthrough)
 
-<p align="center"><b><a href="docs/media/dropday-demo.mp4">Watch the 90 second walkthrough</a></b> (captions, no sound)</p>
+<p align="center"><b><a href="#video-walkthrough">Watch the 90 second walkthrough</a></b> (captions, no sound)</p>
 
 | 946 | 0 | 0 | 8 of 8 |
 |:---:|:---:|:---:|:---:|
@@ -46,7 +46,9 @@ The shop listens on port 8080. If that is taken, set `DD_HTTP_PORT`.
 
 ## Video walkthrough
 
-[The video](docs/media/dropday-demo.mp4) is drawn from two recorded sales with the real dashboard.
+https://github.com/user-attachments/assets/a31aee56-1d85-4c75-8aa2-e445d5038755
+
+The video is drawn from two recorded sales with the real dashboard. It is also [in the repo](docs/media/dropday-demo.mp4) as a file to download.
 
 | Time | What you see | What to look for |
 |---|---|---|
