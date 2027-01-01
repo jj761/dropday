@@ -1,6 +1,81 @@
 # Drop Day
 
-A flash sale puts a few thousand units in front of hundreds of thousands of people in the same second. This is the backend for such a sale, written in Go on top of Postgres, together with the tools that try to prove it wrong: a simulated crowd, a payment provider that misbehaves, servers that get killed in the middle of the sale, and an auditor that checks every second whether anything was oversold, charged twice or lost.
+[![ci](https://github.com/jj761/dropday/actions/workflows/ci.yml/badge.svg)](https://github.com/jj761/dropday/actions/workflows/ci.yml)
+![Go](https://img.shields.io/badge/Go-1.27-1f6a5a)
+![Postgres](https://img.shields.io/badge/Postgres-17-1f6a5a)
+![Redis](https://img.shields.io/badge/Redis-7.4-1f6a5a)
+[![License: MIT](https://img.shields.io/badge/license-MIT-6f9586)](LICENSE)
+
+**A flash-sale backend that never sells the same unit twice, and the tools that try to prove it wrong.**
+
+A flash sale puts a few thousand units in front of a huge crowd in the same second. Drop Day is the backend for such a sale, written in Go on top of Postgres. It comes with a simulated crowd, a payment provider that misbehaves, servers that get killed in the middle of the sale, and an auditor that checks every second whether anything was oversold, charged twice or lost.
+
+[![Two shops sell to the same crowd. The naive one promises more and more units to several buyers, the final design none.](docs/media/preview.gif)](docs/media/dropday-demo.mp4)
+
+<p align="center"><b><a href="docs/media/dropday-demo.mp4">Watch the 90 second walkthrough</a></b> (captions, no sound)</p>
+
+| 946 | 0 | 0 | 8 of 8 |
+|:---:|:---:|:---:|:---:|
+| units promised to several buyers by the naive shop | by the final design, with the same crowd | by the final design while servers, database and payments were failing | bugs planted on purpose were noticed by the checks |
+
+<sub>From the recorded runs in <a href="results">results</a>: 15,000 buyers and 10,000 units in each sale, on one laptop. The planted bugs ran in smaller sales.</sub>
+
+## Quick start
+
+You need Docker, [Go](https://go.dev/dl/) and [Task](https://taskfile.dev). The commands are the same in PowerShell and in a Linux shell.
+
+```
+git clone https://github.com/jj761/dropday
+cd dropday
+task up          # start everything and wait until it is healthy
+task demo        # the naive shop and the final design side by side, with the same crowd
+```
+
+Open <http://localhost:8099> while the demo runs. On the left, squares turn red as units are promised to several buyers. On the right, none do.
+
+| Command | What it does |
+|---|---|
+| `task demo` | Two shops, one crowd. About five minutes. |
+| `task smoke` | A tiny sale with a full audit. Four to seven minutes. |
+| `task bench -- X3 --scale-users 0.03` | The chaos sale, with a crowd that fits a laptop. About ten minutes. |
+| `task check` | Vet, lint and unit tests. Needs Docker for the linter, but no database. |
+| `task test:integration` | Tests against the real Postgres and Redis. Needs `task up`. |
+| `task down` | Stops everything and keeps the data. |
+
+The shop listens on port 8080. If that is taken, set `DD_HTTP_PORT`.
+
+## Video walkthrough
+
+[The video](docs/media/dropday-demo.mp4) is drawn from two recorded sales with the real dashboard.
+
+| Time | What you see | What to look for |
+|---|---|---|
+| 0:00 | Both shops wait, then open at the same moment | 500 units and about 20,000 buyers in each |
+| 0:12 | The naive shop looks at the stock first, then sells | Red squares: units that several buyers were promised |
+| 0:21 | The final design, with one row per unit | The stock runs out, and every unit has one owner |
+| 0:38 | The chaos sale at six times the speed | Servers are killed, the network slows down, payments go silent |
+| 0:54 | The database restarts | The checks pause, and the page says so. Then they all pass |
+| 1:08 | The measured results and the planted bugs | Why the checks can be trusted |
+
+## The dashboard
+
+In this sale one square is one unit. Red appears only when something is wrong. The page follows the light or dark setting of your system.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/two-shops-dark.png">
+  <img alt="Two shops side by side after 29 seconds. Left: 129 units promised to several buyers. Right: every unit has one owner." src="docs/media/two-shops-light.png">
+</picture>
+
+**The chaos sale.** Every kill, restart and outage is listed and marked in red below the chart. Servers and connections that went away show how long they took to come back.
+
+![The chaos sale after about a minute: units taken over time, the live crowd, and a list of what was broken on purpose](docs/media/chaos.png)
+
+<table>
+<tr>
+<td width="72%" valign="top"><b>When the database is away</b>, the page says how old its numbers are.<br><br><img alt="The banner reads: No new check for 27 s" src="docs/media/quiet.png"></td>
+<td width="28%" valign="top"><b>On a phone</b><br><br><img alt="The dashboard on a phone" src="docs/media/phone.png"></td>
+</tr>
+</table>
 
 ## The problem
 
@@ -11,9 +86,7 @@ Selling the last unit once is easy with one buyer. It gets hard when thousands p
 - **Lost stock.** A server dies after a unit was reserved, and nobody can ever buy it.
 - **Money without goods.** The payment succeeds, but only after the unit has gone back on sale.
 
-## Three ways to sell a unit
-
-The same crowd can be sent against three implementations:
+The same crowd can be sent against three ways to sell a unit:
 
 | Strategy | Idea | Result |
 |---|---|---|
@@ -21,7 +94,22 @@ The same crowd can be sent against three implementations:
 | `single_row` | One counter that everybody locks. | Correct, but every buyer waits in one line. |
 | `unit_rows` | One row per unit. A buyer takes any row that nobody else is holding (`FOR UPDATE SKIP LOCKED`). | Correct, and buyers do not wait for each other. |
 
-## How the final design works
+## How it works
+
+```mermaid
+flowchart LR
+  crowd([Simulated crowd]) --> lb[HAProxy] --> shop[Shop, 3 servers]
+  shop --> net{{Toxiproxy<br>breaks the network}}
+  worker[Workers, 2] --> net
+  net --> pg[(Postgres<br>the only truth)]
+  net --> redis[(Redis<br>hints only)]
+  net --> pay[Payment provider<br>misbehaves on purpose]
+  pay -- webhooks --> lb
+  worker --> mail[Mail service]
+  auditor[Auditor] -. reads .-> pg
+  auditor -. reads .-> pay
+  auditor --> page([Dashboard])
+```
 
 - **Postgres is the only truth.** Redis holds a hint that can say "nothing left" early, which keeps most of the crowd away from the database. A wrong hint costs a retry, never a wrong sale.
 - **A repeated request gets the stored answer.** The answer is saved under the buyer's key in the same transaction as the reservation.
@@ -30,8 +118,6 @@ The same crowd can be sent against three implementations:
 - **If the provider is silent at the deadline, the unit goes back on sale.** Should the payment turn out to have worked, the money is refunded automatically.
 - **Mail and refunds go through an outbox** that is written with the order, so a crash cannot lose them.
 - **No background job has a leader.** Any worker can be killed at any time.
-
-More in [ARCHITECTURE](docs/ARCHITECTURE.md), [DESIGN](docs/DESIGN.md) and [API](docs/API.md).
 
 ## How do we know that it is correct?
 
@@ -42,14 +128,17 @@ More in [ARCHITECTURE](docs/ARCHITECTURE.md), [DESIGN](docs/DESIGN.md) and [API]
 
 ## Results
 
-Every number comes from a recorded run in [results](results). Runs in which the measuring tools were the bottleneck are not used. [EXPERIMENTS](docs/EXPERIMENTS.md) explains the method and its limits.
+Every number here comes from a recorded run in [results](results). Runs in which the measuring tools were the bottleneck are not used. The pictures and the video show other runs of the same sales, so their numbers differ. [EXPERIMENTS](docs/EXPERIMENTS.md) explains the method and its limits.
 
 ![Four results: units promised twice, contention, violations during the chaos sale, and its money](results/headline.png)
 
 - With the same crowd, the naive shop promised up to 946 units to more than one buyer. The other two never did.
 - The final design made 276 reservations per second in the first 30 seconds, the counter row 75.
 - In the chaos sale, 532 audits found nothing wrong, and nobody was charged twice. 148 payments that came too late were sent back.
-- On one laptop most requests are still told to come back in a moment: 68.5 % for the final design in X1, 94.1 % for the counter row. Each sale was run once, and the speeds only compare the designs with each other.
+- On one laptop most requests are still told to come back in a moment: 68.5 % for the final design in X1, 94.1 % for the counter row. Each sale was measured once, and the speeds only compare the designs with each other.
+
+<details>
+<summary><b>All tables</b>: sales, order check, contention and planted bugs</summary>
 
 <!-- results:begin, written by `task report:final` -->
 
@@ -101,27 +190,25 @@ Every number comes from a recorded run in [results](results). Runs in which the 
 
 <!-- results:end -->
 
-## Try it
+</details>
 
-You need Docker, [Go](https://go.dev/dl/) and [Task](https://taskfile.dev). The commands are the same in PowerShell and in a Linux shell.
+## Find your way around
 
-```
-task up          # start everything and wait until it is healthy
-task dashboard   # shows the address: http://localhost:8099
-task demo        # the naive shop and the real one side by side, with the same crowd
-```
+| Read | To learn |
+|---|---|
+| [ARCHITECTURE](docs/ARCHITECTURE.md) | The programs, one purchase step by step, and the order states |
+| [DESIGN](docs/DESIGN.md) | Why it is built this way, and what was given up |
+| [INVARIANTS](docs/INVARIANTS.md) | What the auditor checks, and how |
+| [EXPERIMENTS](docs/EXPERIMENTS.md) | How the runs are measured, and when one does not count |
+| [API](docs/API.md) | The HTTP interface of the shop |
 
-Watch "oversold" climb on one side and stay at zero on the other. Then:
-
-```
-task smoke            # a tiny sale with an audit, four to seven minutes
-task bench -- X3      # the chaos sale; add --scale-users 0.03 on a laptop
-task down
-```
-
-The shop listens on port 8080. If that is taken, set `DD_HTTP_PORT`.
-
-Tests: `task check` needs no database. `task test:integration` needs `task up`.
+| Folder | Holds |
+|---|---|
+| `cmd` | One small `main` for each program: shop, auditor, fakes, swarm, bench, report |
+| `internal` | The code, with `inventory`, `orders` and `payments` at its heart |
+| `experiments` | The sales, crowds and faults, as YAML |
+| `deploy` | Docker Compose and the settings of Postgres, HAProxy, Toxiproxy and Prometheus |
+| `results` | The recorded runs behind every number above |
 
 ## Limits
 
@@ -141,3 +228,7 @@ Nothing here is started. The order is by how much it would help.
 4. **Several Postgres servers,** with each sale on one of them.
 5. **More than one unit per person.** The sale already has a field for the limit, but only 1 is accepted.
 6. **An order check that includes payments.** It covers reserving and cancelling so far.
+
+## License
+
+[MIT](LICENSE)
