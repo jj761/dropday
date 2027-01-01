@@ -72,20 +72,3 @@ func MigrateWhenReady(ctx context.Context, d *DB, schema fs.FS) error {
 		}
 	}
 }
-
-// SchemaFiles returns the migration contents, so tests can tell when the schema changes.
-func SchemaFiles(schema fs.FS) ([]byte, error) {
-	files, err := fs.Glob(schema, "migrations/*.sql")
-	if err != nil {
-		return nil, err
-	}
-	var all []byte
-	for _, name := range files {
-		sql, err := fs.ReadFile(schema, name)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, sql...)
-	}
-	return all, nil
-}

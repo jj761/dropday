@@ -22,9 +22,6 @@ const (
 	Refunded       Status = "refunded"
 )
 
-// AllStatuses lists every status, so tests can cover all of them.
-var AllStatuses = []Status{Reserved, PaymentPending, Paid, PaymentFailed, Expired, Cancelled, RefundPending, Refunded}
-
 // Live reports whether an order in this status holds a unit and counts against the per-user limit.
 func (s Status) Live() bool { return s == Reserved || s == PaymentPending || s == Paid }
 
@@ -41,9 +38,6 @@ const (
 	PaymentUnreachable Event = "payment_unreachable" // the deadline passed and the provider did not answer
 	RefundSucceeded    Event = "refund_succeeded"
 )
-
-// AllEvents lists every event, so tests can cover all of them.
-var AllEvents = []Event{Checkout, Cancel, HoldExpired, PaymentSucceeded, PaymentDeclined, PaymentUnreachable, RefundSucceeded}
 
 // Effects is the work that must happen in the same transaction as the status change.
 type Effects struct {

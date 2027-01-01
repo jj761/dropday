@@ -74,7 +74,7 @@ func uuidBytes() []byte {
 // ensureTemplate creates the template once per schema version. The hash in the name means a changed
 // migration gets a new template. The lock is needed because test packages run in parallel processes.
 func ensureTemplate(ctx context.Context, admin *pgx.Conn, base string, schema fs.FS) (string, error) {
-	files, err := db.SchemaFiles(schema)
+	files, err := schemaFiles(schema)
 	if err != nil {
 		return "", err
 	}
@@ -119,4 +119,21 @@ func withDatabase(dsn, name string) string {
 	}
 	u.Path = "/" + name
 	return u.String()
+}
+
+// schemaFiles returns the contents of the migrations, which tell whether the schema has changed.
+func schemaFiles(schema fs.FS) ([]byte, error) {
+	files, err := fs.Glob(schema, "migrations/*.sql")
+	if err != nil {
+		return nil, err
+	}
+	var all []byte
+	for _, name := range files {
+		sql, err := fs.ReadFile(schema, name)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, sql...)
+	}
+	return all, nil
 }

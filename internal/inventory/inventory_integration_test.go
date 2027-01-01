@@ -21,6 +21,12 @@ import (
 
 var ctx = context.Background()
 
+// noRecorder does no extra work in the transaction of a reservation.
+type noRecorder struct{}
+
+func (noRecorder) Before(context.Context, pgx.Tx) error                  { return nil }
+func (noRecorder) After(context.Context, pgx.Tx, inventory.Result) error { return nil }
+
 func newSale(t *testing.T, d *db.DB, id, strategy string, units int) (sales.Sale, inventory.Strategy) {
 	t.Helper()
 	var sale sales.Sale
@@ -51,7 +57,7 @@ func inTx(t *testing.T, d *db.DB, fn func(pgx.Tx) error) {
 func reserve(t *testing.T, d *db.DB, s inventory.Strategy, sale sales.Sale, user string) inventory.Result {
 	t.Helper()
 	for {
-		r, err := inventory.Reserve(ctx, d, s, sale, user, inventory.NoRecorder{})
+		r, err := inventory.Reserve(ctx, d, s, sale, user, noRecorder{})
 		if errors.Is(err, db.ErrBusy) {
 			time.Sleep(20 * time.Millisecond)
 			continue

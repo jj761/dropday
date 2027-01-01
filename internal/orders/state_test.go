@@ -5,7 +5,12 @@ import (
 	"testing"
 )
 
-// The expected machine, written as a grid so that every pair is stated. Columns follow AllEvents:
+var (
+	allStatuses = []Status{Reserved, PaymentPending, Paid, PaymentFailed, Expired, Cancelled, RefundPending, Refunded}
+	allEvents   = []Event{Checkout, Cancel, HoldExpired, PaymentSucceeded, PaymentDeclined, PaymentUnreachable, RefundSucceeded}
+)
+
+// The expected machine, written as a grid so that every pair is stated. Columns follow allEvents:
 // checkout, cancel, hold expired, succeeded, declined, unreachable, refund succeeded. "" is illegal.
 var grid = map[Status][7]Status{
 	Reserved:       {PaymentPending, Cancelled, Expired, "", "", "", ""},
@@ -19,11 +24,11 @@ var grid = map[Status][7]Status{
 }
 
 func TestEveryStatusAndEventPair(t *testing.T) {
-	if len(grid) != len(AllStatuses) || len(AllEvents) != 7 {
+	if len(grid) != len(allStatuses) || len(allEvents) != 7 {
 		t.Fatal("a status or event was added without extending the grid")
 	}
-	for _, from := range AllStatuses {
-		for i, event := range AllEvents {
+	for _, from := range allStatuses {
+		for i, event := range allEvents {
 			want := grid[from][i]
 			to, effects, err := Transition(from, event)
 			if want == "" {
@@ -41,8 +46,8 @@ func TestEveryStatusAndEventPair(t *testing.T) {
 
 // These rules must hold for every transition, including ones added later.
 func TestEffectsMatchTheStatusChange(t *testing.T) {
-	for _, from := range AllStatuses {
-		for _, event := range AllEvents {
+	for _, from := range allStatuses {
+		for _, event := range allEvents {
 			to, e, err := Transition(from, event)
 			if err != nil {
 				continue

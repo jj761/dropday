@@ -24,15 +24,6 @@ type Recorder interface {
 	After(ctx context.Context, tx pgx.Tx, result Result) error
 }
 
-// NoRecorder does no extra work.
-type NoRecorder struct{}
-
-// Before does nothing.
-func (NoRecorder) Before(context.Context, pgx.Tx) error { return nil }
-
-// After does nothing.
-func (NoRecorder) After(context.Context, pgx.Tx, Result) error { return nil }
-
 // Reserve tries to give the user one unit.
 func Reserve(ctx context.Context, d *db.DB, s Strategy, sale sales.Sale, userID string, rec Recorder) (Result, error) {
 	for attempt := 0; ; attempt++ {
